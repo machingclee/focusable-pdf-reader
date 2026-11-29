@@ -24,6 +24,17 @@ import { installMonacoMarkdownBehaviours } from "./monacoMarkdown";
 // editor worker. Must happen before the first <Editor /> mounts.
 installMonaco();
 
+/**
+ * The face the app writes markdown in, unless its host says otherwise.
+ *
+ * A code face for source: the markers of markdown line up under each other, and an
+ * indent is a column rather than a guess. A pane standing on a *page* is the one
+ * exception, because there the pane is the writing rather than a document about it
+ * (`fontFamily` below).
+ */
+export const EDITOR_FONT_FAMILY =
+  '"Fira code", "Fira Mono", Consolas, Menlo, Courier, monospace';
+
 export type MarkdownCodeEditorProps = {
   content: string;
   fontSize: number;
@@ -86,6 +97,17 @@ export type MarkdownCodeEditorProps = {
    */
   lineHeight?: number;
   /**
+   * The face the pane draws in. Absent, the pane's own code face.
+   *
+   * An editor that stands on a page is not a code pane: it is the writing itself, made
+   * writable, and the writing is drawn in the app's own face. A source pane in a
+   * monospace face at the writing's own *size* still reads at a different size — the
+   * monospace face is taller on its lower case and wider on its stems, so the same
+   * pixel em is a visibly bigger word. The face travels with the size for that reason
+   * (`AnnotationCodeEditor`, `"paper"`).
+   */
+  fontFamily?: string;
+  /**
    * What a screen reader calls this field.
    *
    * Absent, Monaco's own name stands ("Editor content"), which says nothing about what
@@ -108,6 +130,7 @@ export function MarkdownCodeEditor({
   onContentHeightChange,
   padding = 16,
   lineHeight,
+  fontFamily = EDITOR_FONT_FAMILY,
   ariaLabel,
 }: MarkdownCodeEditorProps) {
   // Stable ref so the onMount callback (which captures once) always calls the
@@ -198,12 +221,13 @@ export function MarkdownCodeEditor({
      `editor.updateOptions()` re-runs Monaco's layout — so an inline literal here meant
      every keystroke (and every height report) asked the editor to re-lay-out and
      repaint itself, which is the flash that came with each new line. Only `fontSize`,
-     `padding` and `lineHeight` are real inputs; everything else is a constant. */
+     `lineHeight`, `fontFamily` and `padding` are real inputs; everything else is a
+     constant. */
   const options = useMemo<monacoEditor.IStandaloneEditorConstructionOptions>(
     () => ({
       fontSize,
       lineHeight: lineHeight ?? Math.round(fontSize * 1.5),
-      fontFamily: '"Fira code", "Fira Mono", Consolas, Menlo, Courier, monospace',
+      fontFamily,
       wordWrap: "on",
       minimap: { enabled: false },
       scrollBeyondLastLine: false,
@@ -232,7 +256,7 @@ export function MarkdownCodeEditor({
       accessibilitySupport: "off",
       ariaLabel,
     }),
-    [fontSize, lineHeight, padding, ariaLabel],
+    [fontSize, lineHeight, fontFamily, padding, ariaLabel],
   );
 
   return (

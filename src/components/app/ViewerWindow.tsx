@@ -4025,6 +4025,9 @@ export function ViewerWindow() {
                 }
                 annotations={{
                   draft: annotationDraft,
+                  // The page's own zoom, which is what a new pin's writing is sized
+                  // by: it is stored in points and drawn at these pixels.
+                  zoom,
                   saving: annotationSaving,
                   error: annotationError,
                   onSaveDraft: (text) => void saveAnnotationDraft(text),

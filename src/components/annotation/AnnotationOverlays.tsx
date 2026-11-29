@@ -18,6 +18,7 @@
  * nothing at all — the page has it.
  */
 import type { Annotation } from "../../types/dto";
+import { annotationDraftFontPx } from "../../annotationDraftBox";
 import { AnnotationEditor } from "./AnnotationEditor";
 import { AnnotationContextMenu } from "./AnnotationContextMenu";
 
@@ -42,6 +43,14 @@ export type AnnotationDraftState = {
 
 export type AnnotationOverlaysProps = {
   draft: AnnotationDraftState | null;
+  /**
+   * The zoom the page is drawn at, which is what a new pin's writing is *sized* by.
+   *
+   * A pin is written in PDF points, so what the reader sees while writing it is its
+   * points times this: the box has to be told the same number the page was
+   * (`annotationDraftFontPx`).
+   */
+  zoom: number;
   saving: boolean;
   error: string | null;
   onSaveDraft: (text: string) => void;
@@ -73,6 +82,7 @@ export type AnnotationOverlaysProps = {
 
 export function AnnotationOverlays({
   draft,
+  zoom,
   saving,
   error,
   onSaveDraft,
@@ -98,6 +108,9 @@ export function AnnotationOverlays({
           x={draft.x}
           y={draft.y}
           page={draft.page}
+          // The type the pin will be drawn at on this page, so the writing is read
+          // here at the size it will be read there.
+          fontSize={annotationDraftFontPx(zoom)}
           text={draft.text}
           saving={saving}
           error={error}
