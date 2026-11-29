@@ -44,7 +44,9 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ANNOTATION_FONT_PT, annotationFontPt, type PageAnnotation } from "../../annotation";
 import { annotationEditorHeight, annotationEditorRoom } from "../../annotationEditorBox";
+import { caretInside } from "../../editorCaret";
 import { useMarkdownShortcuts } from "../../markdown/useMarkdownShortcuts";
+import type { MonacoEditor } from "../../markdown/monaco";
 
 /**
  * The editor itself, in its own chunk: a pin is opened for editing only when the
@@ -89,6 +91,8 @@ export function AnnotationInlineEditor({
   const boxRef = useRef<HTMLDivElement | null>(null);
   /** The clipped frame inside the box: this is the height the text needs. */
   const frameRef = useRef<HTMLDivElement | null>(null);
+  /** The pane, so the box can hand it the caret (see the take below). */
+  const paneRef = useRef<MonacoEditor | null>(null);
   const [draft, setDraft] = useState(annotation.text);
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -172,6 +176,37 @@ export function AnnotationInlineEditor({
     applyHeight(replaced.getBoundingClientRect().height);
   }, [applyHeight]);
 
+  /**
+   * The box takes the caret, because it was opened to be typed in.
+   *
+   * A sheet that opens and takes nothing is a sheet the reader types into nowhere:
+   * the letters go to whatever holds the document's caret, which here can be a field
+   * nobody can see — the notes column's card editor is *moved* off-screen rather than
+   * unmounted, so cancelling a note leaves its pane holding the caret unless it is
+   * told to let go (`editorCaret.ts` is the whole of that story). The press that opens
+   * this box and the frame after it are the two moments worth insisting on: the first
+   * because the pane is already standing (its shell mounts it before this effect runs),
+   * the second because a caret taken during a press can be taken back by the rest of
+   * the press. A caret that is already inside the box is nobody's to take, so a press
+   * that has landed in the sheet — the way a double-click puts one in a field — is
+   * left exactly where the reader put it.
+   */
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    const take = () => {
+      if (caretInside(box, document.activeElement)) return;
+      paneRef.current?.focus();
+      if (caretInside(box, document.activeElement)) return;
+      // Monaco has not stood up yet, or its own input refused the caret: the field
+      // standing in for it is the same words and answers the same keys.
+      box.querySelector<HTMLElement>("textarea")?.focus();
+    };
+    take();
+    const frame = window.requestAnimationFrame(take);
+    return () => window.cancelAnimationFrame(frame);
+  }, [annotation.id]);
+
   /** Write the draft, unless there is nothing to write or nothing changed. */
   const commit = useCallback(() => {
     if (savingRef.current) return;
@@ -242,6 +277,7 @@ export function AnnotationInlineEditor({
             fontSize={fontSize}
             // The name the field it replaced carried, so the swap costs no label.
             ariaLabel="Annotation text"
+            editorRef={paneRef}
             onChange={setDraft}
             onContentHeightChange={applyHeight}
           />

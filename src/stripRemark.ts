@@ -1,29 +1,37 @@
 /**
  * The note badges: which saved strips wear one, and where on the stage it goes.
  *
- * A badge belongs to a **page**, not to the reading band. It marks the passage
- * its remark was written about, so it is there whether focus mode is on or off,
- * whether the band is parked on that strip or a page away — the editor that wrote
- * the note is long gone, and the badge is how the passage keeps saying "something
- * was written about this".
+ * A badge belongs to a **page**, not to the reading band. It marks the passage a
+ * note is about, so it is there whether focus mode is on or off, whether the band
+ * is parked on that strip or a page away — the editor that wrote the note is long
+ * gone, and the badge is how the passage keeps saying "there is a note here".
  *
- * Kept free of the DOM and React: the list is a filter and a sort, and the place
- * is two clamped coordinates, which is what makes both testable without a page, a
- * canvas or a scroller.
+ * **Every saved strip wears one**, including a strip whose note is still blank.
+ * Saving the passage is the act that earns the badge: it is the reader saying this
+ * matters, and the badge is how they can see afterwards that they said it. Waiting
+ * for the writing would put the one mark of "I have noted this" behind the very
+ * thing that can be left undone — the remark field can be cancelled, and a note
+ * that was saved without a word would then look like no note at all. A blank one
+ * is drawn hollow (`RemarkLayer`), so "saved" and "written about" are still told
+ * apart at a glance.
+ *
+ * Kept free of the DOM and React: the list is a sort, and the place is two clamped
+ * coordinates, which is what makes both testable without a page, a canvas or a
+ * scroller.
  */
 import type { Note } from "./types/dto";
 
 /**
- * The saved strips that deserve a badge, in the order they are drawn: page, then
+ * The saved strips that wear a badge, in the order they are drawn: page, then
  * position on the page, then id.
  *
- * A remark that is only whitespace is no remark — the same test the notes list
- * uses to decide whether a card says "no note".
+ * No filter: a row exists because the passage was saved, and that is the whole
+ * qualification.
  */
-export function remarkedStrips(strips: readonly Note[]): Note[] {
-  return strips
-    .filter((strip) => strip.remark.trim().length > 0)
-    .sort((a, b) => a.page_number - b.page_number || a.top - b.top || a.id - b.id);
+export function badgedStrips(strips: readonly Note[]): Note[] {
+  return [...strips].sort(
+    (a, b) => a.page_number - b.page_number || a.top - b.top || a.id - b.id,
+  );
 }
 
 /** Badge width in CSS px. The stylesheet uses the same number, so the clamp below

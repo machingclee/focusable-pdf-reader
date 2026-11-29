@@ -1,5 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { formatSavedAt, noteSummary } from "../src/notesText";
+import { formatSavedAt, hasNoteText, noteSummary } from "../src/notesText";
+
+describe("hasNoteText", () => {
+  test("whitespace is not a note", () => {
+    expect(hasNoteText("")).toBe(false);
+    expect(hasNoteText(" \n\t ")).toBe(false);
+  });
+
+  test("any word is a note, markdown or not", () => {
+    expect(hasNoteText("check")).toBe(true);
+    expect(hasNoteText("## Heading\n\n- [ ] task")).toBe(true);
+  });
+});
 
 describe("noteSummary", () => {
   test("drops markdown syntax and keeps the words", () => {

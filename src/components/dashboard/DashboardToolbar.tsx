@@ -6,10 +6,11 @@
  * Both are tools for looking at the backend, so a packaged build does not show
  * them; a development build does. The row itself is drawn in every build either
  * way. It is the same strip the PDF view puts over its workspace, and the two
- * views swap one for the other, so a row that vanished with its buttons would
- * drop the panes by its height every time the tab changed. What stands in for
- * the hidden buttons is `toolbar-slot`, a pill's box with no width, so the row
- * keeps the height its controls gave it without holding on to them.
+ * views swap one for the other, so a row that vanished with its buttons — or that
+ * was a pill shorter than the PDF's — would step the panes every time the tab
+ * changed. The height is therefore the chrome's own number rather than the
+ * controls' (see `.toolbar` in the stylesheet): the buttons ride in a row of that
+ * height, and a build that draws none still has the row.
  *
  * The row is also where the next app-level control goes: it is already the
  * window's drag surface and already the right height.
@@ -35,7 +36,7 @@ export function DashboardToolbar({
   return (
     <header className="toolbar" data-tauri-drag-region="deep">
       <div className="toolbar-cluster">
-        {showBackendTools ? (
+        {showBackendTools && (
           <>
             <button
               className="ghost ghost-with-icon"
@@ -54,11 +55,6 @@ export function DashboardToolbar({
               Events
             </button>
           </>
-        ) : (
-          /* A zero-width space, so the box is a pill's height: the line box is
-             the row's own font, and the block padding and border below are a
-             pill's. Nothing of it is painted or clicked; it holds the row up. */
-          <span className="toolbar-slot" aria-hidden="true">{"\u200b"}</span>
         )}
         {error && <span className="status-error">{error}</span>}
       </div>

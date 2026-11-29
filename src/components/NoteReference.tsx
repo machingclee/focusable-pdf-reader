@@ -51,7 +51,7 @@ import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
 import { StickyNote } from "lucide-react";
 import { noteApi } from "../store/api/noteApi";
-import { noteSummary } from "../notesText";
+import { hasNoteText, noteSummary } from "../notesText";
 import {
   NOTE_REFERENCE_TAG,
   clampNoteReferenceWidth,
@@ -299,7 +299,7 @@ export function NoteReference({
   const documentName = strip.pdf_document?.name ?? null;
   const showsDocument = documentName !== null && scope.pdfDocumentId !== strip.pdf_document_id;
   const path = strip.pdf_document?.file_path;
-  const hasNote = strip.remark.trim().length > 0;
+  const hasNote = hasNoteText(strip.remark);
   // The tooltip is the note flattened to one line: the same label the strip's
   // own card uses, so a reference and the card it points at read alike. A strip
   // with no note has nothing to flatten, and the page's excerpt is not the
@@ -396,7 +396,10 @@ export function NoteReference({
         }
       >
         {/* A nested note is always open. Folding belongs to the card in the
-            list, not to a reference drawn inside another note. */}
+            list, not to a reference drawn inside another note. The band paints as
+            soon as it is mounted, like the card it is drawn in: a note reference
+            is reached by scrolling, and a picture that arrives only then is the
+            same flicker the cards were fixed for. */}
         {path && (
           <span className="note-ref-band">
             <StripThumbnail
@@ -404,6 +407,7 @@ export function NoteReference({
               band={strip}
               highlights={strip.highlights}
               annotations={strip.annotations}
+              eager
             />
           </span>
         )}

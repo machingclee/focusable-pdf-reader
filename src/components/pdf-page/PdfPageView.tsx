@@ -15,7 +15,15 @@
  * drawing (`markAtPoint`, `annotationAtPoint`) rather than by DOM targets, so the
  * slack of a hit is a length on screen and is as forgiving at 400% as at 100%.
  */
-import { memo, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type RefObject,
+} from "react";
 import {
   renderPageAnnotationLayer,
   renderPageToCanvas,
@@ -42,6 +50,14 @@ import { PageAnnotationView, type AnnotationContentTools, type AnnotationEditToo
 /** Stands in for a page that owns no pins, so the common case allocates nothing. */
 export const NO_ANNOTATIONS: readonly PageAnnotation[] = [];
 
+/**
+ * How far outside the scroller a page is painted before it is needed.
+ *
+ * Vertical first: the reader moves down the page column, so this is what a flick
+ * has to outrun. The sides only matter for a spread wider than the window.
+ */
+const PAGE_PREFETCH = "2400px 800px";
+
 export const PdfPageView = memo(function PdfPageView({
   page,
   renderZoom,
@@ -61,6 +77,7 @@ export const PdfPageView = memo(function PdfPageView({
   annotationContent = null,
   annotationEdit = null,
   linkActionsRef,
+  viewportRef = null,
 }: {
   page: LoadedPage;
   renderZoom: number;
@@ -72,13 +89,32 @@ export const PdfPageView = memo(function PdfPageView({
   annotations?: readonly PageAnnotation[];
   /** The toolbar pen is down, so a drag on this page lays a stroke. */
   highlighting?: boolean;
-  onStroke?: (mark: StripHighlight) => void;
+  /**
+   * These four take this page's number because the page is what binds them.
+   *
+   * A handler closed over `page.index` here would be a new function on every
+   * render of the column, which is a new prop — and a new prop is `memo` deciding
+   * to redraw this page. Passing the page instead lets the column hand down the one
+   * function it already has, so a zoom that changes nothing about a page's content
+   * leaves every page alone. `memo` on this component only pays for itself this way.
+   */
+  onStroke?: (page: number, mark: StripHighlight) => void;
   /** Open this stroke's menu at the pointer. The pen is what offers it. */
-  onMarkContextMenu?: (mark: StripHighlight, x: number, y: number) => void;
+  onMarkContextMenu?: (page: number, mark: StripHighlight, x: number, y: number) => void;
   /** The annotation tool is armed, so a click on this page places a pin. */
   annotating?: boolean;
-  onAnnotationPoint?: (point: { x: number; y: number }, clientX: number, clientY: number) => void;
-  /** A pin was right-clicked: open its menu at the pointer. */
+  onAnnotationPoint?: (
+    page: number,
+    point: { x: number; y: number },
+    clientX: number,
+    clientY: number,
+  ) => void;
+  /**
+   * A pin was right-clicked: open its menu at the pointer.
+   *
+   * No page: a pin is found by its own identity, so this one is already the same
+   * function for every page and needs no binding at all.
+   */
   onAnnotationMenu?: (annotation: PageAnnotation, x: number, y: number) => void;
   /** The pin a reference just scrolled to, pulsed once so it can be found. */
   foundAnnotationId?: number | null;
@@ -106,6 +142,21 @@ export const PdfPageView = memo(function PdfPageView({
   annotationEdit?: AnnotationEditTools | null;
   /** Clicks on this page's link annotations. Stable for the life of the viewer. */
   linkActionsRef: { readonly current: PdfLinkActions };
+  /**
+   * The scroll box the pages ride in, which is the observer's root.
+   *
+   * Not the viewport, which is the default and the wrong one here. An intersection
+   * is the target's box clipped by *every* ancestor that clips — and this page's
+   * clipping ancestor is the scroller, not the window. A `rootMargin` on the window
+   * of the root therefore cannot reach a page that sits below the scroller's own
+   * bottom edge, so the prefetch that margin was written for did nothing: every
+   * page began painting only once it was already on screen, which is the blank
+   * sheet that filled in as the reader scrolled past it.
+   *
+   * With the scroller as the root, the margin is measured against the box the pages
+   * actually move in, and it means what it says.
+   */
+  viewportRef?: RefObject<HTMLDivElement | null> | null;
 }) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -119,13 +170,19 @@ export const PdfPageView = memo(function PdfPageView({
 
     const observer = new IntersectionObserver(
       ([entry]) => {
+        // Not "hide it again when it leaves": a page that has been painted keeps its
+        // bitmap, and taking it away to save memory on the way back up would put the
+        // blank sheet back for a re-render that has already been paid for.
         if (entry?.isIntersecting) setShouldRender(true);
       },
-      { rootMargin: "1400px 800px" },
+      // Measured from the scroller's own box, see `viewportRef`. Three page heights
+      // ahead: enough that a fast flick never outruns the paint, and it self-limits
+      // at a large zoom, where 2400px no longer covers a whole page.
+      { root: viewportRef?.current ?? null, rootMargin: PAGE_PREFETCH },
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
+  }, [viewportRef]);
 
   useEffect(() => {
     if (!shouldRender) return;
@@ -246,7 +303,7 @@ export const PdfPageView = memo(function PdfPageView({
     // open the strip's menu behind it as well.
     event.preventDefault();
     event.stopPropagation();
-    onMarkContextMenu(mark, event.clientX, event.clientY);
+    onMarkContextMenu(page.index, mark, event.clientX, event.clientY);
   };
 
   return (
@@ -340,13 +397,19 @@ export const PdfPageView = memo(function PdfPageView({
         </div>
       )}
       {highlighting && onStroke && (
-        <PdfPagePen pageWidth={page.width} pageHeight={page.height} onStroke={onStroke} />
+        <PdfPagePen
+          pageWidth={page.width}
+          pageHeight={page.height}
+          onStroke={(mark) => onStroke(page.index, mark)}
+        />
       )}
       {annotating && onAnnotationPoint && (
         <PdfPageAnnotationCatch
           pageWidth={page.width}
           pageHeight={page.height}
-          onPoint={(point, clientX, clientY) => onAnnotationPoint(point, clientX, clientY)}
+          onPoint={(point, clientX, clientY) =>
+            onAnnotationPoint(page.index, point, clientX, clientY)
+          }
         />
       )}
       <span className="page-index">{page.index}</span>

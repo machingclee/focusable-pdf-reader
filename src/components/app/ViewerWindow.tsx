@@ -224,7 +224,7 @@ import {
   type PagePoint,
   type StripHighlight,
 } from "../../stripHighlight";
-import { remarkedStrips } from "../../stripRemark";
+import { badgedStrips } from "../../stripRemark";
 import { MAX_ZOOM, MIN_ZOOM } from "../../viewerLimits";
 import { NO_PAN, type PanPoint } from "../../zoomPan";
 
@@ -314,6 +314,15 @@ export function ViewerWindow() {
   });
   const zoomAnchorRef = useRef<ZoomAnchor | null>(null);
   /**
+   * How much bigger than its laid-out size a live zoom gesture is drawing the pages.
+   *
+   * The veil and the note badges are placed from the pages' boxes in stage
+   * coordinates, and a gesture does not re-lay those out — so the pass that places
+   * them is told this, and multiplies its point-to-pixel conversions by it. `1` at
+   * rest.
+   */
+  const drawScaleRef = useRef(1);
+  /**
    * The scale a live zoom gesture draws, before anything is committed.
    *
    * Made here, once, and never replaced: it is three refs and a closure, all of
@@ -324,7 +333,18 @@ export function ViewerWindow() {
    */
   const transientRef = useRef<TransientZoom | null>(null);
   if (transientRef.current === null) {
-    transientRef.current = createTransientZoom({ scrollerRef, panRef, zoomRef });
+    transientRef.current = createTransientZoom({
+      scrollerRef,
+      panRef,
+      zoomRef,
+      // The veil and the note badges are drawn in stage coordinates from the pages'
+      // boxes, and a gesture never re-lays those boxes out — so they are told the
+      // scale the pages are being drawn at, and measure themselves against that.
+      onScale: (scale) => {
+        drawScaleRef.current = scale;
+        layoutOverlaysRef.current();
+      },
+    });
   }
   const transient = transientRef.current;
   /**
@@ -344,8 +364,8 @@ export function ViewerWindow() {
   const layoutAnchorRef = useRef<{ page: number; top: number; left: number } | null>(null);
   /** Focus mode as the overlay's layout sees it; that runs outside React's render. */
   const focusModeRef = useRef(false);
-  /** The strips wearing a note badge, in draw order; see `layoutRemarkMarkers`. */
-  const remarkedStripsRef = useRef<Note[]>([]);
+  /** The strips wearing a note badge, in draw order; see `layoutBadges`. */
+  const badgedStripsRef = useRef<Note[]>([]);
   /** The badge element per strip id, so the layout pass can place it. */
   const remarkNodes = useRef(new Map<number, HTMLButtonElement>());
   /**
@@ -809,6 +829,28 @@ export function ViewerWindow() {
     return byPage;
   }, [documentAnnotations]);
   /**
+   * The two menus a page can open, as one stable function each.
+   *
+   * `PdfPageView` is memoized, so every prop it is handed has to keep its identity
+   * across a render that did not change it — and an arrow written inline in the
+   * column's props is a new function every time, which is the memo deciding to
+   * redraw every page of the document on every zoom tick. The page number comes to
+   * these from the page itself, so nothing here has to be closed over per page.
+   */
+  const openHighlightMenu = useCallback(
+    (page: number, mark: StripHighlight, x: number, y: number) =>
+      setHighlightMenu({ page, mark, x, y }),
+    [],
+  );
+  const openAnnotationMenu = useCallback(
+    (annotation: PageAnnotation, x: number, y: number) => {
+      const row = documentAnnotations.find((candidate) => candidate.id === annotation.id);
+      if (row) setAnnotationMenu({ annotation: row, x, y });
+    },
+    [documentAnnotations],
+  );
+
+  /**
    * The pins a page draws.
    *
    * Two pins are drawn from a gesture rather than from their row: the one being
@@ -916,8 +958,13 @@ export function ViewerWindow() {
     { pdf_document_id: openDocumentId ?? 0 },
     { skip: openDocumentId == null },
   );
-  /** One badge per saved strip with a remark, in draw order. */
-  const remarked = useMemo(() => remarkedStrips(savedStrips ?? []), [savedStrips]);
+  /**
+   * One badge per saved strip, in draw order — written about or not.
+   *
+   * A strip saved without a word still gets one: the reader saved the passage, and
+   * the badge is the only place the viewer says so (`badgedStrips`).
+   */
+  const badged = useMemo(() => badgedStrips(savedStrips ?? []), [savedStrips]);
   /** The band's row can be deleted under it; that closes the band (see the hook). */
   useSavedStripStanding({
     standingOn: displayStripId,
@@ -1476,6 +1523,28 @@ export function ViewerWindow() {
     setView(next);
   }, []);
 
+  /**
+   * Has the Dashboard been opened in this window yet?
+   *
+   * It is mounted on its first opening and kept mounted after that, the way the
+   * PDF view is mounted from the start: its selected document, its folded folders,
+   * its filter, its split and the place each list is scrolled to are the reader's,
+   * and a tab switch that re-mounted it would throw all of them away — the strip
+   * list would come back to its first row, on the first document, behind a
+   * `Loading…` that the tab had already answered.
+   *
+   * It is not mounted before its first opening, for two reasons: a window that
+   * never leaves the PDF does not pay for the dashboard's own queries, and the tab
+   * measures its split against the window it is drawn in, which a tab with no box
+   * cannot (`maxNotesViewDocumentsWidth`).
+   *
+   * The latch is taken during render rather than in an effect, so the first
+   * opening draws the tab in the same frame the tab is chosen instead of a frame
+   * later.
+   */
+  const [dashboardMounted, setDashboardMounted] = useState(view === "dashboard");
+  if (view === "dashboard" && !dashboardMounted) setDashboardMounted(true);
+
   // The PDF view is hidden, not unmounted, so a page box can stay focused after
   // the reader has gone to Notes. That hidden field would take Ctrl+Z.
   useEffect(() => {
@@ -1493,7 +1562,7 @@ export function ViewerWindow() {
   currentPageRef.current = currentPage;
   focusModeRef.current = focusMode;
   displayStripIdRef.current = displayStripId;
-  remarkedStripsRef.current = remarked;
+  badgedStripsRef.current = badged;
 
   /**
    * The preferences as this window holds them, and how to read them outside a
@@ -2209,7 +2278,7 @@ export function ViewerWindow() {
     scrollerRef,
     overlayRef: focusOverlayRef,
     badgeNodes: remarkNodes,
-    strips: remarkedStripsRef,
+    strips: badgedStripsRef,
     bandCenterY,
     focusModeRef,
     layoutRef: pageLayoutRef,
@@ -2217,10 +2286,11 @@ export function ViewerWindow() {
     zoomRef,
     dragLockRef,
     contentLockRef,
+    drawScaleRef,
     trigger: {
       focusMode,
       pdfOpen: pdf !== null,
-      stripCount: remarked.length,
+      stripCount: badged.length,
       stage: stage.size,
       layout: pageLayout,
       stripHeight,
@@ -3221,6 +3291,33 @@ export function ViewerWindow() {
     (annotation: AnnotationWithDocument) => void showReferencedAnnotation(annotation),
     [showReferencedAnnotation],
   );
+
+  /**
+   * What the writing inside a pin needs, in one object that outlives a render.
+   *
+   * It reaches every page as a prop, so it has to be the same object until one of
+   * its parts is: rebuilt inline in the column's props, it was a new prop for every
+   * page on every render — which is what made a zoom step, or a scroll that asked
+   * the window for one more render, redraw the whole document.
+   */
+  const annotationContent = useMemo(
+    () => ({
+      documentId: openDocumentId,
+      onRevealNote: revealReferencedNote,
+      onRevealAnnotation: revealReferencedAnnotation,
+      onText: writeAnnotationText,
+      onResize: writeAnnotationWidth,
+      onMenu: openAnnotationMenu,
+    }),
+    [
+      openAnnotationMenu,
+      openDocumentId,
+      revealReferencedAnnotation,
+      revealReferencedNote,
+      writeAnnotationText,
+      writeAnnotationWidth,
+    ],
+  );
   /**
    * The badge's click: ask the column for the note — after the delay that a
    * double-click needs, when the answer would be to open the column.
@@ -3824,30 +3921,17 @@ export function ViewerWindow() {
                     marks: documentMarks,
                     penDown: highlightMode,
                     onStroke: addDocumentStroke,
-                    onMenu: (page, mark, x, y) => setHighlightMenu({ page, mark, x, y }),
+                    onMenu: openHighlightMenu,
                   },
                   annotations: {
                     ofPage: annotationsOfPage,
                     toolArmed: annotationMode,
                     onPlace: beginAnnotation,
-                    onMenu: (annotation, x, y) => {
-                      const row = documentAnnotations.find((candidate) => candidate.id === annotation.id);
-                      if (row) setAnnotationMenu({ annotation: row, x, y });
-                    },
+                    onMenu: openAnnotationMenu,
                     foundId: foundAnnotationId,
                     movingId,
                     onPress: pressAnnotation,
-                    content: {
-                      documentId: openDocumentId,
-                      onRevealNote: revealReferencedNote,
-                      onRevealAnnotation: revealReferencedAnnotation,
-                      onText: writeAnnotationText,
-                      onResize: writeAnnotationWidth,
-                      onMenu: (annotation, x, y) => {
-                        const row = documentAnnotations.find((candidate) => candidate.id === annotation.id);
-                        if (row) setAnnotationMenu({ annotation: row, x, y });
-                      },
-                    },
+                    content: annotationContent,
                     /**
                      * The writing being changed, in place on its page.
                      *
@@ -3873,9 +3957,9 @@ export function ViewerWindow() {
                   linkActionsRef: pdfLinkActionsRef,
                 }}
                 remarks={
-                  pdf && remarked.length > 0
+                  pdf && badged.length > 0
                     ? {
-                      strips: remarked,
+                      strips: badged,
                       registerNode: registerRemarkNode,
                       onRemarkClick,
                       onRemarkDoubleClick,
@@ -4001,8 +4085,13 @@ export function ViewerWindow() {
 
           </div>
 
-          {view === "dashboard" && (
+          {/* The Dashboard stays mounted once it has been opened, hidden rather
+          than unmounted, for the same reason the PDF view does: the place the
+          reader left in it is the point of coming back. `visible` is how it knows
+          it is not the tab on screen — see `DashboardTab`. */}
+          {dashboardMounted && (
             <DashboardTab
+              visible={view === "dashboard"}
               eventLogOpen={eventLogOpen}
               onToggleEventLog={toggleEventLog}
               onOpenDocument={(document) => void openDocumentFromNotes(document)}
@@ -4014,7 +4103,11 @@ export function ViewerWindow() {
               onRevealAnnotation={revealReferencedAnnotation}
               onDocumentDeleted={(document) => void onDocumentDeleted(document)}
               onStatus={setSavedToast}
-              pendingEditId={pendingNoteEditId}
+              // The request is made where a strip is saved, which is the PDF view,
+              // and answered by the column there. Both hosts stay mounted now, so
+              // the hidden one has to be kept out of it: the tab on screen is the
+              // one that takes the caret.
+              pendingEditId={view === "dashboard" ? pendingNoteEditId : null}
               onPendingEditHandled={() => setPendingNoteEditId(null)}
             />
           )}

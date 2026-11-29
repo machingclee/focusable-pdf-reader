@@ -1,0 +1,179 @@
+/**
+ * What the pages column hands a page, and whether it is the same thing every time.
+ *
+ * `PdfPageView` is memoized, and that memo is the whole reason a zoom step — or a
+ * scroll that asked the window for one more render — is cheap: the column redraws,
+ * and every page in it decides it has nothing new to say. A single arrow written
+ * inline in the column's props, or one `marks.filter(...)` per page, is a new prop
+ * on every page, and the memo then redraws the entire document instead.
+ *
+ * **What this can prove without a DOM, and what it cannot.** These run on the
+ * server renderer, and each call is a fresh mount, so a `useMemo` inside the column
+ * is rebuilt between them — comparing two renders wholesale would be testing the
+ * renderer, not the column. What *is* mount-independent is the shape of the props:
+ *
+ * - the handlers must be the very functions the column was given, passed straight
+ *   down, rather than wrappers closed over a page number. That is the half of the
+ *   fix that decides whether the memo ever holds;
+ * - the stand-ins for "no hits", "no strokes" must be shared, so a page that gained
+ *   nothing is handed the same value twice.
+ *
+ * The in-place reuse across an update is not observable here; it is what the
+ * identities below are the guarantee of.
+ */
+import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { Provider } from "react-redux";
+import { combineReducers, configureStore } from "@reduxjs/toolkit";
+import appReducer from "../src/store/slices/appSlice";
+import viewerReducer from "../src/store/slices/viewerSlice";
+import searchReducer from "../src/store/slices/searchSlice";
+
+/** What the column handed the page component, one entry per page, per render. */
+let recorded: Array<Record<string, unknown>> = [];
+/** Cleared between renders, so a page is only recorded once per render. */
+let rendered = new Set<number>();
+
+mock.module("../src/components/pdf-page/PdfPageView", () => ({
+  NO_ANNOTATIONS: [],
+  PdfPageView: (props: Record<string, unknown>) => {
+    const page = props.page as { index: number };
+    if (!rendered.has(page.index)) {
+      rendered.add(page.index);
+      recorded.push(props);
+    }
+    return null;
+  },
+}));
+
+const { PDFPages } = await import("../src/components/pdf-page/PDFPages");
+
+function makeStore() {
+  return configureStore({
+    reducer: combineReducers({
+      app: appReducer,
+      viewer: viewerReducer,
+      search: searchReducer,
+    }),
+  });
+}
+
+type Store = ReturnType<typeof makeStore>;
+
+/** A document of three pages, narrowed to what the column reads. */
+const PAGES = [1, 2, 3].map((index) => ({
+  index,
+  width: 595,
+  height: 842,
+  pdfPage: {} as never,
+  textContent: {} as never,
+}));
+const PDF = { sourceName: "notes.pdf", document: {} as never, pages: PAGES } as never;
+
+/** The column's props, made once: what it is given must be what it hands down. */
+const SCROLLER = { current: null };
+const LINK_ACTIONS = { current: {} as never };
+const onStroke = () => {};
+const onHighlightMenu = () => {};
+const onPlace = () => {};
+const onAnnotationMenu = () => {};
+const onPress = () => {};
+const onOpenPicker = () => {};
+const onOpenRecent = () => {};
+const CONTENT = {
+  documentId: 1,
+  onRevealNote: () => undefined,
+  onRevealAnnotation: () => undefined,
+  onText: () => {},
+  onResize: () => {},
+  onMenu: onAnnotationMenu,
+};
+const NO_PAGE_ANNOTATIONS: never[] = [];
+const annotationsOfPage = (page: number) => (page === 2 ? [] : NO_PAGE_ANNOTATIONS);
+const MARKS = [
+  { page: 1, x0: 10, x1: 90, y: 20, size: 12 },
+  { page: 3, x0: 10, x1: 90, y: 20, size: 12 },
+];
+
+const COLUMN = {
+  pdf: PDF,
+  scrollerRef: SCROLLER,
+  highlights: { marks: MARKS, penDown: false, onStroke, onMenu: onHighlightMenu },
+  annotations: {
+    ofPage: annotationsOfPage,
+    toolArmed: false,
+    onPlace,
+    onMenu: onAnnotationMenu,
+    foundId: null,
+    movingId: null,
+    onPress,
+    content: CONTENT,
+    edit: null,
+  },
+  empty: { busy: false, onOpenPicker, onOpenRecent },
+  linkActionsRef: LINK_ACTIONS,
+} as never;
+
+function renderColumn(store: Store) {
+  rendered = new Set();
+  recorded = [];
+  renderToStaticMarkup(
+    <Provider store={store}>
+      <PDFPages {...(COLUMN as object)} />
+    </Provider>,
+  );
+  return recorded;
+}
+
+const at = (renders: Array<Record<string, unknown>>, page: number) =>
+  renders.find((props) => (props.page as { index: number }).index === page)!;
+
+describe("PDFPages props", () => {
+  let store: Store;
+
+  beforeEach(() => {
+    store = makeStore();
+    recorded = [];
+  });
+
+  test("the handlers are the column's own functions, not wrappers per page", () => {
+    // A wrapper closed over `page.index` is a new function on every render of the
+    // column, so this rather than the page number is what keeps `memo` holding.
+    const renders = renderColumn(store);
+    expect(renders).toHaveLength(3);
+    for (const page of [1, 2, 3]) {
+      const props = at(renders, page);
+      expect(props.onStroke).toBe(onStroke);
+      expect(props.onMarkContextMenu).toBe(onHighlightMenu);
+      expect(props.onAnnotationPoint).toBe(onPlace);
+      expect(props.onAnnotationMenu).toBe(onAnnotationMenu);
+      expect(props.onAnnotationPress).toBe(onPress);
+      expect(props.annotationContent).toBe(CONTENT);
+    }
+  });
+
+  test("the page objects are the document's own, so a spread does not mint new ones", () => {
+    // A zoom redraws the column; a page handed a copy would be a page redrawn.
+    const renders = renderColumn(store);
+    for (const page of [1, 2, 3]) {
+      expect(at(renders, page).page).toBe(PAGES[page - 1]);
+    }
+  });
+
+  test("a page with no stroke is handed the same empty list every time", () => {
+    // With a `marks.filter(...)` per page this is a fresh `[]` each render, which is
+    // a changed prop on every page that has no strokes — usually all of them.
+    const first = renderColumn(store);
+    const second = renderColumn(store);
+    expect((at(first, 1).marks as unknown[]).length).toBe(1);
+    expect(at(first, 2).marks).toHaveLength(0);
+    expect(at(second, 2).marks).toBe(at(first, 2).marks);
+  });
+
+  test("a document with no search hits shares one stand-in", () => {
+    const first = renderColumn(store);
+    const second = renderColumn(store);
+    expect(at(first, 1).hits).toHaveLength(0);
+    expect(at(second, 1).hits).toBe(at(first, 1).hits);
+  });
+});

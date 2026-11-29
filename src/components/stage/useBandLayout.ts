@@ -16,6 +16,23 @@
  * overlay clips it); a badge whose page has left the stage is hidden, and the icon
  * leaves with the passage's top edge while its line stays for whatever of the
  * passage is still on screen.
+ *
+ * **A zoom gesture scales the pages with a transform, so this pass has to follow it
+ * too.** The pages' boxes are never re-laid out while the fingers are moving — that
+ * is the whole point of `createTransientZoom` — so a page's on-screen size is its
+ * layout size times the gesture's scale, and any offset measured in PDF points has
+ * to be multiplied by both. The boxes themselves need no adjustment: a rect read
+ * through the transform is already where the page *is*. So the pass reads the
+ * gesture's scale (`drawScaleRef`) and applies it to the point-to-pixel
+ * conversions only, and the band, its borders and the note badges keep pace with
+ * the page under them instead of waiting for the commit to be laid out.
+ *
+ * The scale is a ref rather than an argument on purpose. These three functions are
+ * handed straight to `requestAnimationFrame` by the callers that want a layout after
+ * the frame, and `requestAnimationFrame` calls its callback with a high-resolution
+ * timestamp — so an argument-shaped scale would silently become that timestamp, and
+ * the hole would be laid out eleven thousand times too tall. A ref cannot be passed
+ * by accident.
  */
 import { useCallback, useEffect, useLayoutEffect } from "react";
 import type { RefObject } from "react";
@@ -44,7 +61,7 @@ export type BandLayoutOptions = {
   scrollerRef: RefObject<HTMLDivElement | null>;
   /** The veil, whose `--hole-*` custom properties are the band's geometry. */
   overlayRef: RefObject<HTMLDivElement | null>;
-  /** One badge element per remarked strip, in draw order. */
+  /** One badge element per badged strip, in draw order. */
   badgeNodes: RefObject<Map<number, HTMLButtonElement>>;
   /** The strips wearing a badge, as the layout pass sees them. */
   strips: RefObject<Note[]>;
@@ -59,6 +76,11 @@ export type BandLayoutOptions = {
   dragLockRef: RefObject<DragLock | null>;
   /** The page the band is locked to, when it is locked to one. */
   contentLockRef: RefObject<ContentLock | null>;
+  /**
+   * How much bigger than its laid-out size the page is being drawn, driven by a
+   * live zoom gesture. `1` at rest.
+   */
+  drawScaleRef: RefObject<number>;
   /** What a re-layout is triggered by. */
   trigger: {
     focusMode: boolean;
@@ -81,6 +103,17 @@ export type BandLayout = {
   layoutBadges: () => void;
 };
 
+/**
+ * The gesture's scale as this pass reads it: `1` at rest, and whatever a live zoom
+ * is drawing with while the fingers are down.
+ *
+ * Not an argument — see the note at the top of the file.
+ */
+function liveScale(drawScaleRef: RefObject<number>): number {
+  const scale = drawScaleRef.current;
+  return Number.isFinite(scale) && scale > 0 ? scale : 1;
+}
+
 export function useBandLayout({
   stageRef,
   scrollerRef,
@@ -94,10 +127,11 @@ export function useBandLayout({
   zoomRef,
   dragLockRef,
   contentLockRef,
+  drawScaleRef,
   trigger,
 }: BandLayoutOptions): BandLayout {
   /**
-   * Place one badge per remarked strip, on the strip's own top edge at the left
+   * Place one badge per saved strip, on the strip's own top edge at the left
    * of its page.
    */
   const layoutBadges = useCallback(() => {
@@ -106,7 +140,10 @@ export function useBandLayout({
     const nodes = badgeNodes.current;
     if (!stage || !scroller || !nodes || nodes.size === 0) return;
     const stageRect = stage.getBoundingClientRect();
-    const zoom = zoomRef.current || 1;
+    // The page's own pixels per point, as drawn: the stored zoom, times whatever a
+    // gesture is scaling it by. The rects read below already carry that scale, so
+    // this is what keeps the two consistent.
+    const zoom = (zoomRef.current || 1) * liveScale(drawScaleRef);
     const overlay = overlayRef.current;
     /* The hole is read off the overlay's custom properties rather than measured
        again: `layoutBand` wrote them, and it runs before this pass. */
@@ -146,7 +183,7 @@ export function useBandLayout({
       const veiled = holeKnown && (edge < holeTop || edge > holeTop + holeHeight);
       node.classList.toggle("is-veiled", veiled);
     }
-  }, [badgeNodes, focusModeRef, overlayRef, scrollerRef, stageRef, strips, zoomRef]);
+  }, [badgeNodes, drawScaleRef, focusModeRef, overlayRef, scrollerRef, stageRef, strips, zoomRef]);
 
   /**
    * The hole's width.
@@ -205,14 +242,24 @@ export function useBandLayout({
       placeHoleSpan(stage, overlay);
       return;
     }
-    const height = stripScreenPx(stripHeightRef.current, zoomRef.current);
+    const height = stripScreenPx(stripHeightRef.current, zoomRef.current * liveScale(drawScaleRef));
     const centerY = bandCenterY(stage);
     overlay.style.setProperty("--hole-top", `${centerY - height / 2}px`);
     overlay.style.setProperty("--hole-height", `${height}px`);
     placeHoleSpan(stage, overlay);
-  }, [bandCenterY, dragLockRef, overlayRef, placeHoleSpan, stageRef, stripHeightRef, zoomRef]);
+  }, [
+    bandCenterY,
+    dragLockRef,
+    drawScaleRef,
+    overlayRef,
+    placeHoleSpan,
+    stageRef,
+    stripHeightRef,
+    zoomRef,
+  ]);
 
   const layoutOverlays = useCallback(() => {
+    // Band first: the badges are dimmed against the hole it wrote.
     layoutBand();
     layoutBadges();
   }, [layoutBadges, layoutBand]);

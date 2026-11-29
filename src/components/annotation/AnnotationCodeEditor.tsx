@@ -28,6 +28,7 @@
  * follows the text directly (`annotationDraftBox.ts`).
  */
 import { useRef } from "react";
+import type { RefObject } from "react";
 import { MarkdownCodeEditor } from "../../markdown/MarkdownCodeEditor";
 import {
   ANNOTATION_EDITOR_THEME,
@@ -76,6 +77,16 @@ export type AnnotationCodeEditorProps = {
    * "Annotation text" — so they hand the pane that name rather than Monaco's own.
    */
   ariaLabel?: string;
+  /**
+   * The pane, handed to a shell that has to give it the caret.
+   *
+   * A box that opens on a press is opened to be typed in, and the caret is not
+   * always its when the press is over: another field can still be letting go of it
+   * (`AnnotationInlineEditor`, and `editorCaret.ts` for why that happens at all).
+   * Optional, so a box that only draws the pane — the one a *new* pin is written in
+   * — keeps owning it privately.
+   */
+  editorRef?: RefObject<MonacoEditor | null>;
 };
 
 export function AnnotationCodeEditor({
@@ -85,8 +96,10 @@ export function AnnotationCodeEditor({
   onContentHeightChange,
   appearance = "paper",
   ariaLabel,
+  editorRef,
 }: AnnotationCodeEditorProps) {
-  const editorRef = useRef<MonacoEditor | null>(null);
+  const ownRef = useRef<MonacoEditor | null>(null);
+  const paneRef = editorRef ?? ownRef;
   const paper = appearance === "paper";
 
   return (
@@ -99,7 +112,7 @@ export function AnnotationCodeEditor({
       lineHeight={
         paper ? annotationEditorLineHeight(fontSize) : annotationDraftLineHeight(fontSize)
       }
-      editorRef={editorRef}
+      editorRef={paneRef}
       ariaLabel={ariaLabel}
       onChange={onChange}
       onContentHeightChange={onContentHeightChange}

@@ -62,6 +62,18 @@ export function markdownText(markdown: string): string {
     .trim();
 }
 
+/**
+ * Whether a saved strip carries any writing at all.
+ *
+ * A remark that is only whitespace is no remark: the markdown editor can be left
+ * holding a stray newline, and that must not read as "something was written here"
+ * — not in a list row, which says "no note", and not on a page badge, which draws
+ * the hollow form for it.
+ */
+export function hasNoteText(remark: string): boolean {
+  return remark.trim().length > 0;
+}
+
 /** The one-line label for a list row: `markdownText`, cut to `limit`. */
 export function noteSummary(markdown: string, limit = 160): string {
   const text = markdownText(markdown);
