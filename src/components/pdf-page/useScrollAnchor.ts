@@ -30,6 +30,16 @@
  * back on the one after, which nobody can see, and only while the reader has not
  * scrolled in the meantime. The reader's own zoom has no such problem.
  *
+ * **The column's own offset is given back on every scroll.** It exists because the
+ * scroller could not hold a correction when it was taken — a page that fitted, or an
+ * end it had already reached — and that need not still be true a moment later. A
+ * fold hands it back the instant the offsets can hold it, which costs nothing on
+ * screen (the pages are displaced by `pan - scroll`, and a fold only changes which
+ * of the two carries it) and is the only thing that makes the slice a translate had
+ * put out of reach scrollable again. It is done on the reader's scroll rather than
+ * in the correction because that is when the range is most likely to have opened,
+ * and because a correction that could have folded it would already have done so.
+ *
  * **A gesture's zoom arrives scaled.** A pinch or a `⌘`-wheel draws itself as an
  * inline transform on the page column so the continuous half costs nothing (see
  * `createTransientZoom`), and by the time this pass runs the store and the layout
@@ -37,11 +47,11 @@
  * as the page's *layout* box, so the scale comes off first (`settle`) — in this same
  * layout effect, so no frame is painted at the zoom the gesture started from.
  */
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type { RefObject } from "react";
 import type { PageLayout } from "../../pageLayout";
 import type { ScrollerPlace } from "./useScrollerPlace";
-import { panAndScroll, type PanPoint } from "../../zoomPan";
+import { foldPan, panAndScroll, type PanPoint } from "../../zoomPan";
 import type { TransientZoom } from "../stage/createTransientZoom";
 
 /**
@@ -211,6 +221,43 @@ export function useScrollAnchor({
     trigger.zoom,
     zoomAnchorRef,
   ]);
+
+  /**
+   * Hand the column's offset back to the scroller as the reader scrolls.
+   *
+   * Passive and cheap: with no offset there is nothing to do, and the common case is
+   * no offset. A fold can only write when its range has room for it, and it never
+   * moves the pages — so it cannot fight the scroll it was triggered by. The write it
+   * does make fires one more scroll event, which finds nothing left to fold.
+   */
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const onScroll = () => {
+      const current = pan.current;
+      if (current.x === 0 && current.y === 0) return;
+      const folded = foldPan({
+        scroll: { x: scroller.scrollLeft, y: scroller.scrollTop },
+        limit: {
+          x: scroller.scrollWidth - scroller.clientWidth,
+          y: scroller.scrollHeight - scroller.clientHeight,
+        },
+        pan: current,
+      });
+      if (!folded) return;
+      pan.current = folded.pan;
+      applyPan(folded.pan);
+      // The offset it writes is not a place the reader moved to, so it must not
+      // become one: the scroll history is of places, and this is the same place
+      // written down differently.
+      scrollerPlace.suspendRecording();
+      scroller.scrollLeft = folded.scroll.x;
+      scroller.scrollTop = folded.scroll.y;
+      scrollerPlace.resumeRecordingSoon();
+    };
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => scroller.removeEventListener("scroll", onScroll);
+  }, [applyPan, pan, scrollerPlace, scrollerRef]);
 
   useLayoutEffect(() => {
     const anchor = layoutAnchorRef.current;

@@ -288,6 +288,21 @@
   height: 100%;
 }
 
+/* The composing text, with no fill behind it.
+   While an IME composes, Monaco lays its own `<textarea>` over the run being composed and
+   lets the browser paint the text in it. WebKit treats that run as selected, so the fill
+   would arrive as a pale box under the reader's half-typed Chinese; it is a plain
+   `::selection`, and it is painted away here so only the input method's own underline is
+   left.
+   The *block* that used to sit under those letters was not this and not a selection: it
+   was a background colour Monaco bakes onto that textarea from whichever theme is active
+   (`editorThemeCss.ts` has the whole story, and now gives the textarea the box's own
+   wash and ink). */
+.md-editor-pane .monaco-editor .inputarea::selection {
+  background: transparent;
+}
+
+
 .note-split {
   flex: 0 0 auto;
   width: 6px;

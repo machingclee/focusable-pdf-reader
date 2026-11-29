@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { NO_PAN, panAndScroll, type PanCorrection } from "../src/zoomPan";
+import { NO_PAN, foldPan, panAndScroll, type PanCorrection } from "../src/zoomPan";
 
 const at = (over: Partial<PanCorrection> = {}): PanCorrection => ({
   error: { x: 0, y: 0 },
@@ -32,40 +32,47 @@ describe("panAndScroll", () => {
     expect(result.pan).toEqual({ x: 200, y: 0 });
   });
 
-  test("an axis with range takes no offset on the column, even past its end", () => {
-    // This is the case that used to strand the reader. 40 pixels of range left and
-    // 150 needed: the scroller gives its last 40, and the other 110 used to become
-    // the column's offset — which made the first 110px of the document unreachable
-    // for good, because a translate cannot be scrolled back. The point drifts
-    // instead, and every part of the document stays where the offsets can reach it.
+  test("past the end of a range, the rest is carried rather than discarded", () => {
+    // 40 pixels of range left and 150 needed: the scroller gives its last 40 and the
+    // other 110 stay on the column. Dropping them instead is what snapped a page
+    // sideways when a zoom widened a spread enough to have a range: the offset taken
+    // while it fitted was most of a page, and it went in one step.
     const result = panAndScroll(
       at({ scroll: { x: 960, y: 0 }, error: { x: 150, y: 0 }, pan: { x: 0, y: 0 } }),
     );
     expect(result.scroll).toEqual({ x: 1000, y: 0 });
-    expect(result.pan).toEqual(NO_PAN);
-    // 110 pixels short of what was asked for, and reachable.
-    expect(displaced(result).x).toBe(-1000);
+    expect(result.pan).toEqual({ x: -110, y: 0 });
+    expect(displaced(result).x).toBe(-1110);
   });
 
-  test("the top of the document drifts rather than displacing the column", () => {
+  test("the top of the document is carried the same way", () => {
     // At the first page there is nothing above it to scroll to, so a correction that
-    // wants to move the pages down cannot be had. It used to be carried as 120px of
-    // column offset, which put the last 120px of the document out of reach.
+    // has to move the pages down leaves the scroller at zero and the column with the
+    // displacement.
     const result = panAndScroll(at({ scroll: { x: 0, y: 0 }, error: { x: 0, y: -120 } }));
     expect(result.scroll).toEqual({ x: 0, y: 0 });
-    expect(result.pan).toEqual(NO_PAN);
+    expect(result.pan).toEqual({ x: 0, y: 120 });
   });
 
-  test("an offset already carried is folded back into the scroller", () => {
-    // A displacement the column is holding is the same movement as the scroller
-    // taking the opposite offset, so it is put back the moment there is room: the
-    // content does not move, it is only expressed where it can be scrolled.
-    const held = { x: 12, y: 0 };
-    const result = panAndScroll(at({ scroll: { x: 300, y: 0 }, pan: held }));
+  test("an offset already carried is folded into the scroller where it can be", () => {
+    // A displacement the column holds is the same movement as the scroller taking the
+    // opposite offset, so it goes where the reader can scroll it back the moment there
+    // is room. The content does not move: -300 + 12 before, -288 now.
+    const result = panAndScroll(at({ scroll: { x: 300, y: 0 }, pan: { x: 12, y: 0 } }));
     expect(result.pan).toEqual(NO_PAN);
     expect(result.scroll.x).toBe(288);
-    // The reader's view of it is unchanged: -300 + 12 before, -288 now.
     expect(displaced(result).x).toBe(-288);
+  });
+
+  test("what the offsets cannot hold, the column still keeps", () => {
+    // The case that has no better answer: the correction wants to go further left than
+    // the range reaches, so the column holds the rest. Known cost — see the note in
+    // `zoomPan` on folding it back when the reader scrolls.
+    const result = panAndScroll(
+      at({ limit: { x: 600, y: 1000 }, error: { x: -260, y: 0 }, pan: { x: 100, y: 0 } }),
+    );
+    expect(result.scroll).toEqual({ x: 0, y: 0 });
+    expect(result.pan).toEqual({ x: 360, y: 0 });
   });
 
   test("an axis with no range keeps the offset, and a second correction adds to it", () => {
@@ -79,16 +86,6 @@ describe("panAndScroll", () => {
     expect(second.pan).toEqual({ x: 130, y: 0 });
   });
 
-  test("an offset carried on a rangeless axis goes when a range opens under it", () => {
-    // Zooming in on a sheet that fitted gives it a range. The old displacement is
-    // measured as part of the distance to cover, so the scroller takes what it can
-    // and the column is left carrying nothing.
-    const result = panAndScroll(
-      at({ limit: { x: 600, y: 1000 }, error: { x: -260, y: 0 }, pan: { x: 100, y: 0 } }),
-    );
-    expect(result.pan).toEqual(NO_PAN);
-    expect(result.scroll).toEqual({ x: 0, y: 0 });
-  });
 
   test("a limit below zero is no range, never a negative offset", () => {
     const result = panAndScroll(
@@ -113,5 +110,60 @@ describe("panAndScroll", () => {
     );
     expect(result.pan).toEqual({ x: 90, y: 0 });
     expect(result.scroll).toEqual({ x: 0, y: 300 });
+  });
+});
+
+describe("foldPan", () => {
+  /** Where the content is displaced to, which a fold must never change. */
+  const off = (r: { scroll: { x: number; y: number }; pan: { x: number; y: number } }) => ({
+    x: r.pan.x - r.scroll.x,
+    y: r.pan.y - r.scroll.y,
+  });
+
+  test("an offset the range can hold is handed back, and nothing moves", () => {
+    // The case the whole thing exists for: 110px that a translate put to the left of
+    // `scrollLeft = 0`. Folded, they sit at scrollLeft 110 instead, so the reader can
+    // scroll back to them — and because only the way the position is written down
+    // changes, the page does not move by a pixel.
+    const result = foldPan({ scroll: { x: 0, y: 0 }, limit: { x: 1000, y: 1000 }, pan: { x: -110, y: 0 } })!;
+    expect(result).not.toBeNull();
+    expect(result.scroll).toEqual({ x: 110, y: 0 });
+    expect(result.pan).toEqual(NO_PAN);
+    expect(off(result)).toEqual({ x: -110, y: 0 });
+  });
+
+  test("the far end of the range is left alone", () => {
+    // At scrollLeft = max there is no room to add 110, so the offset stays. Folding it
+    // here would have to move the pages, which is the one thing a fold must not do.
+    expect(
+      foldPan({ scroll: { x: 1000, y: 0 }, limit: { x: 1000, y: 1000 }, pan: { x: -110, y: 0 } }),
+    ).toBeNull();
+  });
+
+  test("an offset that would need a negative offset is left alone", () => {
+    expect(
+      foldPan({ scroll: { x: 0, y: 0 }, limit: { x: 1000, y: 1000 }, pan: { x: 200, y: 0 } }),
+    ).toBeNull();
+  });
+
+  test("an offset at the far end of a fit can be folded there", () => {
+    // Pages pushed right, reader scrolled to the end: the fold takes 200 off the
+    // offsets so the range that was hidden past the end comes back into reach.
+    const result = foldPan({ scroll: { x: 1000, y: 0 }, limit: { x: 1000, y: 1000 }, pan: { x: 200, y: 0 } })!;
+    expect(result.scroll).toEqual({ x: 800, y: 0 });
+    expect(result.pan).toEqual(NO_PAN);
+    expect(off(result)).toEqual({ x: -800, y: 0 });
+  });
+
+  test("nothing to give back is null, not a write", () => {
+    expect(foldPan({ scroll: { x: 0, y: 0 }, limit: { x: 1000, y: 1000 }, pan: NO_PAN })).toBeNull();
+  });
+
+  test("the two axes fold apart", () => {
+    // The horizontal offset has room to go back and the vertical one does not.
+    const result = foldPan({ scroll: { x: 0, y: 500 }, limit: { x: 1000, y: 500 }, pan: { x: -80, y: -40 } })!;
+    expect(result.scroll).toEqual({ x: 80, y: 500 });
+    expect(result.pan).toEqual({ x: 0, y: -40 });
+    expect(off(result)).toEqual({ x: -80, y: -540 });
   });
 });

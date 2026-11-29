@@ -29,6 +29,7 @@
  */
 import { MAX_ZOOM, MIN_ZOOM } from "../../viewerLimits";
 import {
+  easeToward,
   frameOrigin,
   frameTransform,
   zoomFrame,
@@ -46,6 +47,12 @@ export type TransientZoomDeps = {
   panRef: RefObject<PanPoint>;
   /** The zoom the store is on, read without waiting for a render. */
   zoomRef: RefObject<number>;
+  /**
+   * The frame clock a glide runs on. Defaults to the window's own frames; injected
+   * only so the glide can be driven a frame at a time.
+   */
+  frame?: (step: (now: number) => void) => number;
+  cancelFrame?: (handle: number) => void;
   /**
    * The scale the pages are being drawn at, for whatever is laid out *beside* them.
    *
@@ -65,8 +72,14 @@ export type TransientZoom = {
   readonly base: number;
   /** Take the frame. False when there is no page column to scale. */
   begin(focus: ZoomPoint): boolean;
-  /** Move the scale to a zoom the fingers have asked for, about `focus`. */
-  follow(wanted: number, focus: ZoomPoint): void;
+  /**
+   * Move the scale to a zoom the fingers have asked for, about `focus`.
+   *
+   * `glide` draws it as a short animated approach instead of landing on it at once.
+   * That is for a discrete input — a wheel notch — whose own steps are far apart
+   * enough to be seen; a gesture is already continuous and is left alone.
+   */
+  follow(wanted: number, focus: ZoomPoint, glide?: boolean): void;
   /** The fingers are up: the zoom to commit, and the point they left. */
   end(): { zoom: number; focus: ZoomPoint } | null;
   /** Take the scale off, so the commit's measurement reads a layout box. */
@@ -86,15 +99,27 @@ type Live = {
   base: number;
   /** The zoom the fingers have asked for, held inside the range. */
   wanted: number;
+  /** The zoom actually being drawn, which trails `wanted` while a glide runs. */
+  drawn: number;
+  /** The running glide's animation frame, if one is in flight. */
+  glide: number | null;
   /** The commit this gesture turned into, if `end` has been called. */
   committing: boolean;
 };
+
+/** How long a glide takes to close most of the distance to its target, in ms. */
+const GLIDE_TAU_MS = 55;
+
+/** Close enough to call arrived: a thousandth of the zoom is a sub-pixel scale. */
+const GLIDE_DONE = 0.001;
 
 export function createTransientZoom({
   scrollerRef,
   panRef,
   zoomRef,
   onScale,
+  frame: requestFrame = (step) => window.requestAnimationFrame(step),
+  cancelFrame = (handle) => window.cancelAnimationFrame(handle),
 }: TransientZoomDeps): TransientZoom {
   let live: Live | null = null;
 
@@ -115,6 +140,7 @@ export function createTransientZoom({
     const current = live;
     live = null;
     if (!current) return;
+    if (current.glide !== null) cancelFrame(current.glide);
     current.element.style.removeProperty("transform");
     current.element.style.removeProperty("transform-origin");
     current.element.style.removeProperty("will-change");
@@ -140,6 +166,8 @@ export function createTransientZoom({
       focus,
       base,
       wanted: base,
+      drawn: base,
+      glide: null,
       committing: false,
     };
     // A hint for the compositor, kept for exactly as long as the gesture lasts: the
@@ -150,7 +178,34 @@ export function createTransientZoom({
     return true;
   };
 
-  const follow = (wanted: number, focus: ZoomPoint): void => {
+  /** Draw `current` as it stands, and tell whatever is laid out beside it. */
+  const draw = (current: Live) => {
+    const scale = current.drawn / current.base;
+    write(current.element, current.frame, current.focus, scale);
+    onScale?.(scale);
+  };
+
+  /** Step a glide toward the zoom the fingers have asked for. */
+  const glide = (current: Live, now: number, startedAt: number) => {
+    if (live !== current) return;
+    const elapsed = now - startedAt;
+    current.drawn = easeToward(current.drawn, current.wanted, elapsed, GLIDE_TAU_MS);
+    const reached = Math.abs(current.wanted - current.drawn) <= current.wanted * GLIDE_DONE;
+    if (reached) {
+      current.drawn = current.wanted;
+      current.glide = null;
+    } else {
+      current.glide = requestFrame((frameAt) => glide(current, frameAt, now));
+    }
+    draw(current);
+  };
+
+  const startGlide = (current: Live) => {
+    if (current.glide !== null) return;
+    current.glide = requestFrame((now) => glide(current, now, now));
+  };
+
+  const follow = (wanted: number, focus: ZoomPoint, smooth = false): void => {
     const current = live;
     if (!current || current.committing) return;
     if (!Number.isFinite(wanted) || wanted <= 0) return;
@@ -165,14 +220,34 @@ export function createTransientZoom({
     // again, and the reader's first pull away from the end would do nothing.
     current.wanted = zoomWithin(wanted, MIN_ZOOM, MAX_ZOOM);
     current.focus = focus;
-    const scale = current.wanted / current.base;
-    write(current.element, current.frame, focus, scale);
-    onScale?.(scale);
+    if (!smooth) {
+      // A gesture is already continuous: drawing it as it arrives is what makes it
+      // feel like the fingers. Anything else would be lag added to a smooth input.
+      if (current.glide !== null) {
+        cancelFrame(current.glide);
+        current.glide = null;
+      }
+      current.drawn = current.wanted;
+      draw(current);
+      return;
+    }
+    // A discrete input: glide the rest of the way, so the gaps between notches are
+    // filled by the page rather than by the reader's imagination.
+    startGlide(current);
   };
 
   const end = (): { zoom: number; focus: ZoomPoint } | null => {
     const current = live;
     if (!current || current.committing) return null;
+    // The commit lands on what the fingers asked for, so a glide still in flight is
+    // finished here rather than left behind: the layout that follows is drawn at the
+    // committed zoom, and a scale that had not caught up would jump to meet it.
+    if (current.glide !== null) {
+      cancelFrame(current.glide);
+      current.glide = null;
+    }
+    current.drawn = current.wanted;
+    draw(current);
     current.committing = true;
     // What was drawn is what is committed, so the layout lands exactly where the
     // scale left off and the reader sees nothing move when they let go.

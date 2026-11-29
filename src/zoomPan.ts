@@ -19,23 +19,25 @@
  * part of this: `scrollTop = 100` moves the pages up by 100, and `translateY(100)`
  * moves them down by 100, so one is the other with its sign flipped.
  *
- * ## The offset is only for an axis the scroller cannot move at all
+ * ## The offset is handed back as soon as it can be
  *
- * A translate is not scrollable, and that is the whole of what can go wrong here.
- * The reader can always scroll back an offset the *scroller* took; an offset the
- * *column* took hides its slice of the document for good. Both ends are exposed,
- * and it is the end behind them they will look for: with the column displaced left
- * by 110px, `scrollLeft` at zero still leaves those 110px off screen, and no
- * gesture puts them back.
+ * The offset is folded into the scroller before the correction is worked out, so a
+ * displacement the offsets can hold never stays on the column: it is put where the
+ * reader can scroll it back. What the offsets still cannot hold — because the answer
+ * is past one of their ends — stays on the column, because it is the only way to
+ * hold the anchored point at all.
  *
- * So an axis that has any range at all gets no column offset, and the anchored
- * point is allowed to drift instead — which is what every other viewer does, and
- * what the reader's own scroll can undo. An axis with no range is the case the
- * column exists for, and there the offset is the only answer there is.
+ * That last part has a cost, and `foldPan` is its answer: a translate is not
+ * scrollable, so whatever it moves over is out of reach until the offset goes back
+ * where the reader can scroll it. `foldPan` does that on every scroll, and it is
+ * free — the content does not move, only the way its position is written down. So
+ * the offset is a way of holding a point still for as long as the offsets cannot
+ * reach, and it is handed back the moment they can.
  *
- * The offset already carried is folded back in before this decides, so a column
- * that was displaced does not keep its displacement once a range opens up under
- * it — which is what a zoom-in does.
+ * Dropping it instead of carrying it, which this used to do on any axis with a
+ * range, is not the answer: an offset taken while a page fitted is most of a page,
+ * so discarding it snapped the page sideways by the whole of it the moment a zoom
+ * gave the axis a range.
  *
  * Kept apart from the hook so the arithmetic can be read and tested on its own.
  */
@@ -87,10 +89,17 @@ function axis(scroll: number, error: number, limit: number, pan: number) {
   // through the scroller costs nothing and gives the range its chance to hold it.
   const displaced = pan - scroll - error;
   const held = Math.min(max, Math.max(0, -displaced));
-  // An axis with range puts the whole answer in the offsets and takes no offset on
-  // the column, even when the answer is past its end: what it cannot reach the
-  // anchored point drifts by, rather than becoming unreachable itself.
-  const carried = max > 0 ? 0 : held + displaced;
+  /* Whatever the offsets could not hold stays on the column.
+   *
+   * It used to be dropped on any axis that had a range at all, on the argument that
+   * a translate hides the part of the document it moves over and cannot be scrolled
+   * back. That is true, but dropping is worse than hiding: an offset taken while a
+   * page fitted is not a rounding error but most of a page, so the moment a zoom
+   * widened the spread enough to have a range, the correction was thrown away and
+   * the page snapped sideways by the whole of it. Hiding is recoverable by scrolling
+   * back through the range; a discarded correction is not.
+   */
+  const carried = held + displaced;
   return { scroll: held, pan: carried };
 }
 
@@ -105,4 +114,51 @@ export function panAndScroll({ error, scroll, limit, pan }: PanCorrection): PanR
   const x = axis(scroll.x, error.x, limit.x, pan.x);
   const y = axis(scroll.y, error.y, limit.y, pan.y);
   return { scroll: { x: x.scroll, y: y.scroll }, pan: { x: x.pan, y: y.pan } };
+}
+
+export type PanFold = {
+  /** The offsets the scroller is at now. */
+  scroll: PanPoint;
+  /** How far the scroller can go, from zero. */
+  limit: PanPoint;
+  /** The offset the page column carries now. */
+  pan: PanPoint;
+};
+
+/** One axis of {@link foldPan}, or null when its offset cannot be handed back. */
+function foldAxis(scroll: number, limit: number, pan: number) {
+  if (pan === 0) return null;
+  const max = Math.max(0, limit);
+  // The offset the scroller would have to sit at to keep the pages exactly where
+  // they are. Outside its range the offsets cannot hold this displacement, so the
+  // column keeps it — the alternative is moving the pages, which is the thing a fold
+  // must never do.
+  const wanted = scroll - pan;
+  if (!(wanted >= 0) || wanted > max) return null;
+  return { scroll: wanted, pan: 0 };
+}
+
+/**
+ * Hand the column's offset back to the scroller, if its range can hold it exactly.
+ *
+ * A fold is invisible: the pages are displaced by `pan - scroll`, and the fold only
+ * changes which of the two carries that displacement, so nothing moves on screen.
+ * What changes is that the displacement becomes *scrollable* — 110px that a
+ * translate had put out of reach now sits inside the range, and the reader can
+ * scroll to it.
+ *
+ * Where it cannot be held exactly, nothing is folded. Half a fold would move the
+ * pages, and moving them while the reader is scrolling is the one thing worse than
+ * the offset being there.
+ *
+ * Null when there is nothing to give back, so a caller can skip the write entirely.
+ */
+export function foldPan({ scroll, limit, pan }: PanFold): PanResult | null {
+  const x = foldAxis(scroll.x, limit.x, pan.x);
+  const y = foldAxis(scroll.y, limit.y, pan.y);
+  if (!x && !y) return null;
+  return {
+    scroll: { x: x ? x.scroll : scroll.x, y: y ? y.scroll : scroll.y },
+    pan: { x: x ? x.pan : pan.x, y: y ? y.pan : pan.y },
+  };
 }

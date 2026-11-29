@@ -11,13 +11,8 @@
 import Editor from "@monaco-editor/react";
 import type { editor as monacoEditor } from "monaco-editor";
 import { useCallback, useEffect, useMemo, useRef, type RefObject } from "react";
-import {
-  EDITOR_THEME,
-  POPUP_EDITOR_THEME_PRIORITY,
-  holdEditorTheme,
-  installMonaco,
-  type MonacoEditor,
-} from "./monaco";
+import { PAGE_EDITOR_THEME, installMonaco, type MonacoEditor } from "./monaco";
+import { editorThemeClassName } from "./editorThemeCss";
 import { installMonacoMarkdownBehaviours } from "./monacoMarkdown";
 
 // Side effect: points @monaco-editor/react at the local Monaco and installs the
@@ -57,19 +52,16 @@ export type MarkdownCodeEditorProps = {
    */
   autofocus?: boolean;
   /**
-   * Which Monaco theme to wear. The popup's by default; a card passes its own,
-   * because its surface is paper-green and the popup's neutral grey reads as a hole
-   * punched in it.
+   * Which theme this box wears: the popup's by default; a card passes its own, because
+   * its surface is paper-green and the popup's neutral grey reads as a hole punched in
+   * it.
+   *
+   * It reaches Monaco as CSS, not as a theme switch. Monaco has one theme for the whole
+   * page, so this pane is wrapped in a class named for the theme and `editorThemeCss.ts`
+   * writes that theme's colours — surfaces and ink — scoped to it. Opening this editor
+   * therefore repaints nothing else, and another editor opening repaints nothing here.
    */
   theme?: string;
-  /**
-   * How strongly this editor's theme wins while another editor is also mounted.
-   *
-   * Monaco has one theme for the page. The popup passes a higher priority than the
-   * card, so opening it paints the dark theme, and closing it — this component
-   * unmounting — hands the page back to the card's green.
-   */
-  themePriority?: number;
   /**
    * The height the text needs, reported on mount and whenever it changes.
    *
@@ -125,8 +117,7 @@ export function MarkdownCodeEditor({
   onRevealInPreview,
   caretAtEnd = false,
   autofocus = true,
-  theme = EDITOR_THEME,
-  themePriority = POPUP_EDITOR_THEME_PRIORITY,
+  theme = PAGE_EDITOR_THEME,
   onContentHeightChange,
   padding = 16,
   lineHeight,
@@ -154,11 +145,10 @@ export function MarkdownCodeEditor({
     [],
   );
 
-  /* Held for this editor's whole life, released on unmount. The popup mounts after
-     the card and unmounts when it closes; releasing its hold is what paints the
-     card green again. `@monaco-editor/react` also calls `setTheme` on creation,
-     which would otherwise be the last word and leave the card dark. */
-  useEffect(() => holdEditorTheme(theme, themePriority), [theme, themePriority]);
+  /* No theme is held for this editor's life any more, and none is switched: `theme`
+     names the class on the wrapper below, and `editorThemeCss.ts` has already written
+     that theme's colours against it. Monaco itself wears `PAGE_EDITOR_THEME` for
+     good, which is what lets two panes with two themes stand on the page at once. */
 
   const handleChange = useCallback(
     (value?: string) => onChange(value ?? ""),
@@ -260,12 +250,14 @@ export function MarkdownCodeEditor({
   );
 
   return (
-    <div className="md-editor-pane">
+    <div className={`md-editor-pane ${editorThemeClassName(theme)}`}>
       <Editor
         height="100%"
         defaultLanguage="markdown"
         value={content}
-        theme={theme}
+        // The page's theme, always: this is the one Monaco has on, and the pane's own
+        // colours are the class above. Passing `theme` here would switch the page.
+        theme={PAGE_EDITOR_THEME}
         onMount={handleMount}
         onChange={handleChange}
         options={options}

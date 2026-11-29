@@ -42,7 +42,9 @@ import {
   annotationDraftHeight,
 } from "../../annotationDraftBox";
 import { useMarkdownShortcuts } from "../../markdown/useMarkdownShortcuts";
+import type { MonacoEditor } from "../../markdown/monaco";
 import { SHORTCUT } from "../../shortcutHints";
+import { useEditorCaret } from "./useEditorCaret";
 
 /**
  * The pane itself, in its own chunk: Monaco has no business in the bundle of a viewer
@@ -90,6 +92,8 @@ export function AnnotationEditor({
   const boxRef = useRef<HTMLDivElement | null>(null);
   /** The clipped frame around the pane: this is the height the text needs. */
   const frameRef = useRef<HTMLDivElement | null>(null);
+  /** The pane, so the box can hand it the caret (see the take below). */
+  const paneRef = useRef<MonacoEditor | null>(null);
   const [draft, setDraft] = useState(text);
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -172,6 +176,13 @@ export function AnnotationEditor({
   // from bubbling, so a handler on the box would never see them.
   useMarkdownShortcuts({ onSave: commit, onSubmit: commit });
 
+  // The box was opened to be typed in, so it takes the caret — and insists for a couple
+  // of frames, because the press that placed it is still finishing (the page's own
+  // click) and the notes column's card editor can still be holding the caret from the
+  // note that was open before it (`useEditorCaret`). Without this the box paints itself
+  // and takes nothing, and every letter typed lands in a field nobody can see.
+  useEditorCaret(boxRef, paneRef);
+
   // A press anywhere else puts the box away, the way the other menus are
   // dismissed. The draft goes with it: this box is a note being written on paper,
   // and a click that leaves the paper is the reader putting the pen down.
@@ -229,6 +240,7 @@ export function AnnotationEditor({
             appearance="chrome"
             // The name the field it replaced carried, so the swap costs no label.
             ariaLabel="Annotation text"
+            editorRef={paneRef}
             onChange={setDraft}
             onContentHeightChange={applyHeight}
           />

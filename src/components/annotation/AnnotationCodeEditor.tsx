@@ -34,7 +34,6 @@ import type { RefObject } from "react";
 import { MarkdownCodeEditor } from "../../markdown/MarkdownCodeEditor";
 import {
   ANNOTATION_EDITOR_THEME,
-  ANNOTATION_EDITOR_THEME_PRIORITY,
   EDITOR_THEME,
   type MonacoEditor,
 } from "../../markdown/monaco";
@@ -146,10 +145,6 @@ export function AnnotationCodeEditor({
       caretAtEnd
       autofocus
       theme={paper ? ANNOTATION_EDITOR_THEME : EDITOR_THEME}
-      // One priority for both: a pin's writing and the box a new pin is written in are
-      // never on screen together (one draft at a time), and both must beat a note card's
-      // green while they are up, and lose to the modal popup above them.
-      themePriority={ANNOTATION_EDITOR_THEME_PRIORITY}
     />
   );
 }

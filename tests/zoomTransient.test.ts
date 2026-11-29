@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  easeToward,
   frameOrigin,
   frameTransform,
   zoomFrame,
@@ -132,5 +133,43 @@ describe("zoomWithin", () => {
 
   test("a zoom that is not a number falls back to the bottom of the range", () => {
     expect(zoomWithin(Number.NaN, MIN, MAX)).toBe(MIN);
+  });
+});
+
+describe("easeToward", () => {
+  test("one frame of a known length closes a known share of the gap", () => {
+    // A 55ms time constant: after 55ms one e-fold is left, so ~63% has been covered.
+    expect(easeToward(1, 2, 55, 55)).toBeCloseTo(1.632, 2);
+  });
+
+  test("it is independent of how those milliseconds were chopped up", () => {
+    // The same elapsed time reaches the same place whether it arrived as one step or
+    // as ten — which is what makes it a time constant rather than a per-frame slice,
+    // and what keeps a 120Hz display from gliding twice as fast as a 60Hz one.
+    const one = easeToward(1, 4, 100, 55);
+    let many = 1;
+    for (let i = 0; i < 10; i += 1) many = easeToward(many, 4, 10, 55);
+    expect(many).toBeCloseTo(one, 6);
+  });
+
+  test("it approaches the target without passing it", () => {
+    let drawn = 1;
+    for (let i = 0; i < 40; i += 1) {
+      drawn = easeToward(drawn, 3, 16, 55);
+      expect(drawn).toBeLessThanOrEqual(3);
+      expect(drawn).toBeGreaterThan(1);
+    }
+    expect(drawn).toBeCloseTo(3, 1);
+  });
+
+  test("no time passing lands on the target rather than dividing by nothing", () => {
+    expect(easeToward(1, 2, 0, 55)).toBe(2);
+    expect(easeToward(1, 2, Number.NaN, 55)).toBe(2);
+  });
+
+  test("an unusable pair is settled rather than left mid-glide", () => {
+    expect(easeToward(Number.NaN, 2, 16, 55)).toBe(2);
+    expect(easeToward(1, Number.NaN, 16, 55)).toBe(Number.NaN);
+    expect(easeToward(1, 2, 16, 0)).toBe(2);
   });
 });

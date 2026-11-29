@@ -1,7 +1,7 @@
 /**
  * Monaco boots once, from here.
  *
- * Two things have to happen before the first editor instance is created, which
+ * Three things have to happen before the first editor instance is created, which
  * is why this module is imported for its side effects by the editor component
  * rather than called from a React effect (an effect runs after Monaco has
  * already tried to spawn its worker):
@@ -13,6 +13,9 @@
  *    markdown, which has no language server, but the editor worker still backs
  *    things like find-all and diffing; without it the console fills with
  *    "You must define a function MonacoEnvironment.getWorker" and those degrade.
+ * 3. The themes are defined, one of them is made the page's, and every box that
+ *    wears another is given its colours as CSS (`installEditorThemes`, and the
+ *    comment on `PAGE_EDITOR_THEME` for why a theme cannot simply be switched).
  *
  * Only the plain editor worker is wired: no JSON/CSS/TS language workers are
  * pulled in, so nothing language-specific ships in the bundle.
@@ -20,7 +23,7 @@
 import * as monaco from "monaco-editor";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
 import { loader } from "@monaco-editor/react";
-import { createEditorThemeHolds, themeAfterSetTheme } from "./editorThemeHold";
+import { installEditorThemes } from "./editorThemes";
 
 declare global {
   interface Window {
@@ -74,32 +77,22 @@ export const CARD_EDITOR_THEME = "pdf-focus-viewer-card";
 export const ANNOTATION_EDITOR_THEME = "pdf-focus-viewer-annotation";
 
 /**
- * The popup covers the page, so its theme wins for as long as it is open.
- * The card's editor stays mounted underneath; when the popup closes, the card's
- * hold is the one left and its colours come back.
+ * The theme **Monaco itself** wears — the page's, not any one box's.
  *
- * The annotation editor sits between the two: it is on the page, *not* under the
- * notes column, so it must beat the card's dark-surface theme while it is open (a
- * green field would stand on the paper), and it must lose to the popup, which is
- * modal and covers it.
+ * Monaco has one theme for the whole page (a stylesheet it writes for all editors at
+ * once), so the themes above cannot each be handed to it in turn: whichever was set
+ * last would repaint every editor on screen, which is the bug the note card's green
+ * used to lose to the box a pin is written in. Instead the page keeps this one theme
+ * for good, and every box that wears another is given its colours by scoped CSS
+ * (`editorThemes.ts`) — so the editors are genuinely independent, and no editor is
+ * ever repainted because another one opened or closed.
+ *
+ * This is the chrome theme because two of the three boxes wear it (the popup and the
+ * box a new pin is written in), so it is the one that costs nothing to be the page's;
+ * and should the scoped rules ever fail, the writing surfaces are the ones left
+ * looking right.
  */
-export const POPUP_EDITOR_THEME_PRIORITY = 1;
-export const ANNOTATION_EDITOR_THEME_PRIORITY = 0.5;
-export const CARD_EDITOR_THEME_PRIORITY = 0;
-
-/**
- * One stack for the page. Applying a theme goes through `monaco.editor.setTheme`,
- * which `installMonaco` points back at whatever hold is active — see the guard
- * there for why a direct `setTheme` cannot be trusted once two editors exist.
- */
-const themeHolds = createEditorThemeHolds((theme) => {
-  installMonaco().editor.setTheme(theme);
-});
-
-/** Keep `theme` on screen until the returned function runs (the editor unmounted). */
-export function holdEditorTheme(theme: string, priority = 0): () => void {
-  return themeHolds.hold(theme, priority);
-}
+export const PAGE_EDITOR_THEME = EDITOR_THEME;
 
 const THEME_COLORS = {
   "editor.background": "#34343a",
@@ -174,8 +167,14 @@ export function installMonaco(): typeof monaco {
       // The base's own comment green is unreadable on a green surface, and it is the
       // one colour a green page cannot inherit. The rest of the light palette (blue
       // headings, dark red strings) already sits well on it.
+      //
+      // Only colours: a box is given its *colours* per box, while a font style is
+      // Monaco's own class beside the colour (`.mtki`, `.mtkb`), which the page's
+      // theme supplies for every editor at once (`editorThemes.ts`). The two styles
+      // here are the page's own, which is why they are stated; a style it did not ask
+      // for could not be added here.
       rules: [
-        { token: "comment", foreground: "3f5a4c", fontStyle: "italic" },
+        { token: "comment", foreground: "3f5a4c" },
         { token: "emphasis", fontStyle: "italic" },
         { token: "strong", fontStyle: "bold" },
       ],
@@ -189,22 +188,24 @@ export function installMonaco(): typeof monaco {
       // of the writing on every other surface — so the editor reads as the words it
       // replaced rather than as source code pasted onto the paper. The colour cannot be
       // read from CSS here (`--annotation-ink` in App.css); a theme takes strings.
+      // Colours only, for the reason the card's theme gives: a font style is the page's.
       rules: [
         { token: "", foreground: "2f6fed" },
-        { token: "comment", foreground: "3f5a4c", fontStyle: "italic" },
+        { token: "comment", foreground: "3f5a4c" },
         { token: "emphasis", fontStyle: "italic" },
         { token: "strong", fontStyle: "bold" },
       ],
       colors: ANNOTATION_THEME_COLORS,
     });
-    // `@monaco-editor/react` calls `setTheme` when an editor is created, and that
-    // call is global: opening the popup repaints the card, and the card's own
-    // creation can repaint the popup. Once an editor is holding a theme, a later
-    // call keeps that theme instead of replacing it.
-    const requested = monaco.editor.setTheme.bind(monaco.editor);
-    monaco.editor.setTheme = (themeName: string) => {
-      requested(themeAfterSetTheme(themeName, themeHolds.active()));
-    };
+    // The page's theme, chosen once. `installEditorThemes` then gives every box that
+    // wears another one its own colours as scoped CSS, read back from Monaco's own
+    // resolution of these definitions (`editorThemes.ts`), so no later `setTheme` is
+    // ever needed — and none is made: a theme switch paints every editor on the page.
+    monaco.editor.setTheme(PAGE_EDITOR_THEME);
+    installEditorThemes(
+      [EDITOR_THEME, CARD_EDITOR_THEME, ANNOTATION_EDITOR_THEME],
+      PAGE_EDITOR_THEME,
+    );
   }
   return monaco;
 }
