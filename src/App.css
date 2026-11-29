@@ -4362,6 +4362,17 @@ body.is-dragging-folder * {
   line-height: 1.45;
 }
 
+/* Rendered markdown is *content*, not chrome.
+   `:root` turns font synthesis off so the app's own type is never faked — but a CJK
+   face ships no italic glyphs, so without synthesis `<em>` on Chinese is drawn upright
+   and reads exactly like `<strong>`: italic and bold-italic in a note came out as plain
+   bold. The popup's previewer has said so for a while (`.md-preview` in `markdown.css`);
+   a card and a pin's writing are that same markdown, so they are given the same answer
+   here — `.page-annotation-content` renders into this same class, so both are covered. */
+.notes-card-markdown {
+  font-synthesis: style;
+}
+
 /* One compact markdown scale for cards: the popup's page styles are sized for a
    document, not for a 300px card. */
 .notes-card-markdown > :first-child {

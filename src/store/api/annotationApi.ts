@@ -7,11 +7,12 @@
  * note — which may live in another document entirely, so the list query cannot
  * answer it.
  *
- * Every write also invalidates the notes' own lists, for the same reason a
- * highlight write does: `GET /notes` hands each strip the pins on its page, and a
- * card's preview paints them. Without that invalidation a pin would appear on the
- * page and not in the preview of the note about that page, until something else
- * refreshed the column.
+ * Every write also invalidates every note query, for the same reason a highlight
+ * write does: `GET /notes` hands each strip the pins on its page, and `GET
+ * /notes/:id` hands the same pins to the card a `[note:<id>]` reference draws, and
+ * both previews paint them. Without that invalidation a pin would appear on the
+ * page and not in the preview of the note about that page — nor in the preview of
+ * the note that quotes it — until something else refreshed the column.
  *
  * Nothing here is written optimistically: the backend is on this machine, and a
  * pin that appeared at a point the server then refused would be a mark the reader
@@ -26,10 +27,18 @@ import type {
   UpdateAnnotationInput,
 } from "../../types/dto";
 
-/** The tags a write makes stale: the pins, and every card preview that paints them. */
+/**
+ * The tags a write makes stale: the pins, and every note query that paints them.
+ *
+ * The whole `Note` type, not its list, for the reason a highlight write gives (see
+ * `replaceHighlights`): a card's preview also comes from `GET /notes/:id` when the
+ * card is drawn as a `[note:<id>]` reference inside another note, and that query
+ * carries the strip's own tag. A list-only invalidation left a note that quotes a
+ * note drawing the pins it was fetched with, after the page already had the new one.
+ */
 const ANNOTATION_WRITE_TAGS: TagDescription<TagType>[] = [
   { type: "Annotation" },
-  { type: "Note", id: "LIST" },
+  { type: "Note" },
   { type: "NoteFolder", id: "LIST" },
 ];
 

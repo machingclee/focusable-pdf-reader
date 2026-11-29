@@ -120,10 +120,22 @@ export const pdfDocumentApi = baseApi.injectEndpoints({
      *
      * The cache is written before the request returns, so the stroke stays on
      * the page while the save is in flight, and the note previews refetch
-     * because they paint the same rows. Both lists are invalidated because a
-     * mark list reaches the cards through two queries: the folder list carries
-     * the strips inside folders, and the unfiled list the rest — and every card
-     * preview paints the marks of its page.
+     * because they paint the same rows.
+     *
+     * Every note query goes stale, the whole tag type and not its list: a mark
+     * list reaches a card through three queries, and the third one has no list in
+     * it. The folder list carries the strips inside folders, the unfiled list the
+     * rest, and a `[note:<id>]` reference draws one strip through `GET /notes/:id`
+     * — a strip's row, tagged `Note[id]`, which answers with the marks on its own
+     * page. Invalidating the lists alone left every nested note painting the page
+     * it was fetched with: a card that quotes a card kept its old yellow, which is
+     * most visible when the quoted note is folded and the reference is the only
+     * copy of its preview on screen. The type is also the only reachable tag: the
+     * strips of a document are not known here, and the one being quoted can belong
+     * to a document whose lists were never loaded.
+     *
+     * A nested card that is not mounted is dropped rather than refetched, so it
+     * asks again the next time it is drawn (`invalidateEntry` in RTK Query).
      */
     replaceHighlights: builder.mutation<{ highlights: string }, { id: number; highlights: string }>({
       query: ({ id, highlights }) => ({
@@ -132,7 +144,7 @@ export const pdfDocumentApi = baseApi.injectEndpoints({
         body: { highlights },
       }),
       invalidatesTags: [
-        { type: "Note", id: "LIST" },
+        { type: "Note" },
         { type: "NoteFolder", id: "LIST" },
       ],
       async onQueryStarted({ id, highlights }, { dispatch, queryFulfilled }) {

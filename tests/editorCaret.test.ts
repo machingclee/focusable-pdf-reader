@@ -8,7 +8,7 @@
  * reader as a field that will not take typing, which is why they are one case here.
  */
 import { describe, expect, test } from "bun:test";
-import { caretInside, releaseCaret, type CaretOwner } from "../src/editorCaret";
+import { caretInside, releaseCaret, takeCaret, type CaretOwner } from "../src/editorCaret";
 
 /** A stand-in for a DOM subtree: membership is what the real `contains` answers. */
 function owner(members: readonly unknown[]): CaretOwner {
@@ -60,5 +60,70 @@ describe("releaseCaret", () => {
     // after every render, which is where `StripList` calls it.
     expect(() => releaseCaret(owner([]))).not.toThrow();
     expect(() => releaseCaret(null)).not.toThrow();
+  });
+});
+
+describe("takeCaret", () => {
+  /** A field that says whether it took the caret, and pretends to be the caret once it has. */
+  function target(selector: { active: unknown }, field: Record<string, unknown>) {
+    let focused = false;
+    return {
+      focus() {
+        focused = true;
+        selector.active = field;
+      },
+      get focused() {
+        return focused;
+      },
+    };
+  }
+
+  test("the pane is asked first, and that is the end of it", () => {
+    // Monaco answers the same question as the field standing in for it, and it is the
+    // pane that is wanted when it is there.
+    const selector = { active: null as unknown };
+    const field = node();
+    const pane = target(selector, field);
+    const textarea = target(selector, node());
+
+    takeCaret(owner([field]), () => selector.active, pane, textarea);
+
+    expect(pane.focused).toBe(true);
+    expect(textarea.focused).toBe(false);
+  });
+
+  test("a pane that cannot take it hands over to the field standing in for it", () => {
+    // The chunk is still on its way, or Monaco refused: the `<textarea>` is the same
+    // words and answers the same keys.
+    const selector = { active: null as unknown };
+    const field = node();
+    const textarea = target(selector, field);
+    const deafPane = { focus() {} };
+
+    takeCaret(owner([field]), () => selector.active, deafPane, textarea);
+
+    expect(textarea.focused).toBe(true);
+  });
+
+  test("a caret already inside the box is left where the reader put it", () => {
+    // The press that opened the box may have landed in the field, which is the caret's
+    // right place: asking again must not move it to the end of the writing.
+    const inside = node();
+    let asked = false;
+    const pane = {
+      focus() {
+        asked = true;
+      },
+    };
+
+    takeCaret(owner([inside]), () => inside, pane, null);
+
+    expect(asked).toBe(false);
+  });
+
+  test("a box that is not there yet takes nothing", () => {
+    const pane = { focus() {}, focused: false };
+    expect(() => takeCaret(null, () => null, pane, null)).not.toThrow();
+    expect(pane.focused).toBe(false);
   });
 });

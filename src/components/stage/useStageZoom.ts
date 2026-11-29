@@ -266,17 +266,20 @@ export function useStageZoom({
     /**
      * Ask for a zoom, in the phase that is cheapest while a gesture is live.
      *
+     * `smooth` glides the last of the distance instead of landing on it: for a
+     * discrete input, whose steps are far enough apart to be seen as steps.
+     *
      * With no page column to scale — a viewer with no document, or one not on
      * screen — there is nothing transient to draw, so the committed path answers
      * each step directly. That is the old behaviour, and it is the right one there:
      * there is no page for the cost to be about.
      */
-    const zoomBy = (wanted: number, focus: ZoomPoint) => {
+    const zoomBy = (wanted: number, focus: ZoomPoint, smooth = false) => {
       if (!transient.active) {
         applyZoom(wanted, focus.x, focus.y);
         return;
       }
-      transient.follow(wanted, focus);
+      transient.follow(wanted, focus, smooth);
     };
 
     const clearSettleTimer = () => {
@@ -326,7 +329,9 @@ export function useStageZoom({
       if (!transient.active) startTransient({ x, y });
       // Accumulated against what the gesture has asked for so far, not against the
       // committed zoom: the store has not moved and will not until the end.
-      zoomBy(transient.wanted * factor, { x, y });
+      // Glided, because a notch is discrete: five to fifteen of them a second, a tenth
+      // of the page apart, where a pinch is a hundred a second and continuous.
+      zoomBy(transient.wanted * factor, { x, y }, true);
       // The cadence the reader is turning the wheel at, which is what the wait for
       // the next notch is sized from. A pause long enough to be a new spin forgets
       // it, so a lone notch is never left waiting on an old spin's rhythm.

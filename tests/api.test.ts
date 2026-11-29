@@ -1582,6 +1582,104 @@ describe.skipIf(!backendAvailable)("api endpoints", () => {
     }, 15_000);
   });
 
+  /* ── a nested note follows the page ──────────────────────────
+     A `[note:<id>]` reference is the third way a mark reaches a card: not through
+     either notes list, but through `GET /notes/:id`, which answers one strip with
+     the marks of its own page. That query carries the strip's own tag, not the
+     document's, so a write of the page's marks has to reach it too — otherwise a
+     note that quotes a note keeps painting the page it was fetched with, while the
+     card of the quoted note (refetched through the list) moves on. */
+
+  describe("a nested note and the page's marks", () => {
+    /** What the query a mounted `[note:<id>]` card subscribes to is holding. */
+    const quotedStrip = (id: number): { highlights?: string; annotations?: string } | undefined => {
+      const state = store.getState() as unknown as {
+        api: { queries: Record<string, { data?: unknown } | undefined> };
+      };
+      return state.api.queries[`getStrip(${id})`]?.data as
+        | { highlights?: string; annotations?: string }
+        | undefined;
+    };
+
+    /** Wait for the refetch an invalidation starts to land in the cache. */
+    const quotedBecomes = async (
+      id: number,
+      field: "highlights" | "annotations",
+      expected: string,
+    ): Promise<void> => {
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline && quotedStrip(id)?.[field] !== expected) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(quotedStrip(id)?.[field]).toBe(expected);
+    };
+
+    const replace = (id: number, highlights: string) =>
+      store.dispatch(pdfDocumentApi.endpoints.replaceHighlights.initiate({ id, highlights })).unwrap();
+
+    /** A strip on page 1, its band over the line the strokes below are drawn on. */
+    const quotedStripInput = (pdfDocumentId: number): NewStripInput => ({
+      pdf_document_id: pdfDocumentId,
+      page_number: 1,
+      top: 100,
+      height: 20,
+      left: 40,
+      width: 300,
+      page_width: 595,
+      page_height: 842,
+    });
+
+    test("a stroke drawn on the page repaints the note that quotes its note", async () => {
+      const document = await resolveDocument({
+        file_path: "/tmp/api-test-highlights-quoted.pdf",
+        name: "quoted",
+      });
+      const strip = await createStrip(quotedStripInput(document.id));
+      // The same mark twice: on the page it names its page, on a strip's preview
+      // the band already says which page it is.
+      const stripStroke = JSON.stringify([{ x0: 40, x1: 300, y: 100, size: 16 }]);
+      const pageStroke = JSON.stringify([{ page: 1, x0: 40, x1: 300, y: 100, size: 16 }]);
+      // A mounted nested card. Subscribing is what makes an invalidation refetch
+      // it, the same way a card on screen does.
+      const nested = store.dispatch(noteApi.endpoints.getStrip.initiate(strip.id));
+      try {
+        const quoted = await nested.unwrap();
+        expect(quoted.highlights).toBe("[]");
+
+        await replace(document.id, pageStroke);
+        await quotedBecomes(strip.id, "highlights", stripStroke);
+      } finally {
+        nested.unsubscribe();
+      }
+    }, 15_000);
+
+    test("a pin added to the page reaches the note that quotes its note", async () => {
+      const document = await resolveDocument({
+        file_path: "/tmp/api-test-annotations-quoted.pdf",
+        name: "quoted pins",
+      });
+      const strip = await createStrip(quotedStripInput(document.id));
+      const nested = store.dispatch(noteApi.endpoints.getStrip.initiate(strip.id));
+      try {
+        const quoted = await nested.unwrap();
+        expect(quoted.annotations).toBe("[]");
+
+        const pin = await createAnnotation(document.id, {
+          page_number: 1,
+          x: 60,
+          y: 100,
+          text: "quoted pin",
+        });
+        const expected = JSON.stringify([
+          { id: pin.id, x: 60, y: 100, width: 150, font_size: 9, text: "quoted pin" },
+        ]);
+        await quotedBecomes(strip.id, "annotations", expected);
+      } finally {
+        nested.unsubscribe();
+      }
+    }, 15_000);
+  });
+
   describe("annotations", () => {
     test("a pin is created, read back with its document, and listed per document", async () => {
       const document = await resolveDocument({

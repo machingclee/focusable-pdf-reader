@@ -122,6 +122,17 @@ export default defineConfig(async () => ({
       // the notes editor opened. That run rewrote every `chunk-*.js` name while
       // `?v=` stayed put — the failure `revalidatingDepsCache` exists to absorb.
       "monaco-editor/languages/definitions/markdown/markdown.js",
+      // `editorThemes.ts` asks Monaco what its themes resolve to, through the corners
+      // that know: the theme service and the colour registry. They are listed here
+      // because they have to be **the same modules** the `monaco-editor` entry above is
+      // bundled from — a separately pre-bundled copy would carry its own service, which
+      // has never heard of this app's themes, and every box would silently wear the
+      // page's. One esbuild run with these as entries shares the modules between them,
+      // and a production build resolves them to the same files anyway.
+      "monaco-editor/editor/standalone/browser/standaloneServices.js",
+      "monaco-editor/editor/standalone/common/standaloneTheme.js",
+      "monaco-editor/platform/registry/common/platform.js",
+      "monaco-editor/platform/theme/common/colorUtils.js",
     ],
   },
 

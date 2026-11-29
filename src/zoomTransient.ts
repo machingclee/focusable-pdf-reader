@@ -115,6 +115,33 @@ export function zoomWithin(zoom: number, min: number, max: number): number {
   return clamp(zoom, min, max);
 }
 
+/**
+ * One step of a glide toward a zoom the fingers have already asked for.
+ *
+ * A trackpad asks continuously — a pinch is a hundred small scale changes a second,
+ * so drawing each one as it arrives is already smooth. A wheel does not: a notch is
+ * one change of a tenth of the page, and there are five or ten of them a second, so
+ * drawing each one as it arrives is a sequence of jumps and no amount of making them
+ * cheap will change that. The difference is the input, not the work.
+ *
+ * So a discrete input is drawn as a glide instead: every frame closes a fraction of
+ * what is left, sized so that the remaining distance decays with a time constant of
+ * `tauMs`. Independent of frame rate — a 60 Hz display and a 120 Hz one reach the
+ * same place at the same moment — which is why the fraction is computed from the
+ * elapsed time rather than being a fixed slice per frame.
+ */
+export function easeToward(
+  drawn: number,
+  target: number,
+  elapsedMs: number,
+  tauMs: number,
+): number {
+  if (!Number.isFinite(drawn) || !Number.isFinite(target)) return target;
+  if (!(tauMs > 0) || !(elapsedMs > 0)) return target;
+  const remaining = Math.exp(-elapsedMs / tauMs);
+  return target + (drawn - target) * remaining;
+}
+
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
