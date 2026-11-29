@@ -18,11 +18,15 @@
  * 5. **Escape as "one layer back"**, delegated to `closeOverlays` (whose order is
  *    `escapeDismiss.ts`). The Dashboard's Escape is its own branch: the log it can
  *    raise is the only layer that tab has.
- * 6. **The notes surfaces' guard** — the docked column, the Dashboard, the markdown
+ * 6. **The page's own walking** — ⌥← / ⌥→, the scroll history. It is answered
+ *    before the notes surfaces' guard below, because those surfaces are where a
+ *    card click leaves the reader; a text field, the markdown popup and the event
+ *    log still keep the chord and their keyboards (`shortcuts.ts`).
+ * 7. **The notes surfaces' guard** — the docked column, the Dashboard, the markdown
  *    popup and the event log own their keyboards: typing a note must not also zoom
  *    the page. Two chords still reach the viewer from inside the column (⌘⌥B and
  *    ⌘⌥⇧B), because they are how that column is raised and popped out.
- * 7. **Everything the PDF tab answers** — the scroll history, the panel chords, find
+ * 8. **Everything else the PDF tab answers** — the panel chords, find
  *    and its next/previous, Open, New Window on Windows, the zoom chords, and the
  *    bare letters: `T` pages, `H` the pen, `A` the annotation tool,
  *    `[` / `]` the strip's height, `↑` / `↓` the band.
@@ -50,7 +54,7 @@ import { escapeKeptByEditor } from "./escapeDismiss";
 import { isTypingTarget } from "./isTypingTarget";
 import { PLATFORM } from "./platform";
 import { pointerSpot } from "./pointerSpot";
-import { panelShortcut, scrollHistoryShortcut } from "./shortcuts";
+import { panelShortcut, pressSurface, scrollHistoryShortcut, surfaceKeepsScrollHistory } from "./shortcuts";
 import { highlightSessionKey } from "./stripHighlight";
 import { STRIP_STEP, stripScreenPx } from "./stripMetrics";
 import { brushUnderPoint } from "./textBrush";
@@ -307,23 +311,36 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
         }
       }
 
+      /* ⌥← / ⌥→ walk the page's places, and they are the viewer's even when the
+         press starts in a notes surface. That is the state a card click leaves the
+         reader in: the column they clicked in, the page it just moved in front of
+         them — so walking back has to work without clicking the paper first. A
+         field keeps the chord (Option+arrow moves by a word there), and the
+         markdown popup and the event log keep their own keyboards; the surfaces'
+         guard below is what enforces the rest. */
+      const scrollStep = scrollHistoryShortcut(event);
+      if (scrollStep) {
+        const surface = pressSurface(target);
+        if (
+          view !== "pdf" ||
+          !pdf ||
+          isTypingTarget(event.target) ||
+          surfaceKeepsScrollHistory(surface)
+        ) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        stepPdfScrollHistory(scrollStep);
+        return;
+      }
+
       /* The docked columns own their keyboards the same way: typing a request id
          into the event log must not also toggle focus mode or the pages rail, and
          its own controls are what answer the keys pressed inside it. */
       if (target?.closest(".doc-notes, .notes, .note-backdrop, .event-log-panel")) return;
 
       if (view !== "pdf") return;
-
-      // ⌥← and ⌥→ walk the same scroll marks as the toolbar buttons. A text
-      // field keeps the chord: Option+arrow moves by a word there.
-      const scrollStep = scrollHistoryShortcut(event);
-      if (scrollStep) {
-        if (!pdf || isTypingTarget(event.target)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        stepPdfScrollHistory(scrollStep);
-        return;
-      }
 
       // The panel chords. All move the same state their buttons do: ⌘B closes the
       // Pages rail when it is in the way and brings it back, ⌘⌥B does the same

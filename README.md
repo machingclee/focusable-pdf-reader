@@ -39,6 +39,13 @@ bun dev:win                          # Windows: the same two steps, from PowerSh
 
 To run the halves yourself, use `npm run dev:backend` and `npm run dev:tauri`.
 
+If a dev window comes up blank with `504 (Outdated Optimize Dep)` in its console, the webview is holding a pre-bundled dependency from an earlier `vite` run: esbuild's `chunk-*.js` names are not stable between optimize runs, while the `?v=` cache key is. The dev server therefore serves `node_modules/.vite/deps/` as `no-cache` (see [vite.config.ts](vite.config.ts)), so a reload revalidates and heals a stale entry instead of keeping it for a year. A window poisoned before that change needs its webview store cleared once:
+
+```bash
+rm -rf ~/Library/WebKit/com.machingclee.pdf-focus-viewer \
+       ~/Library/Caches/com.machingclee.pdf-focus-viewer
+```
+
 ## Bundle
 
 ```bash
@@ -78,6 +85,7 @@ Local builds are ad-hoc signed, which is enough to run the app on this machine. 
 | Strip taller / shorter | `]` / `[` |
 | Move strip | `↑` / `↓` |
 | Undo / redo | `⌘Z` / `⌘Y`, or `⌘⇧Z` |
+| Back / forward through reading places (page, strip, notes column) | `⌥←` / `⌥→` |
 | PDF tab / Dashboard tab | `⌘1` / `⌘2` |
 | Pages rail / notes column | `⌘B` / `⌘⌥B` |
 | Notes in a window of their own | `⌘⌥⇧B` |

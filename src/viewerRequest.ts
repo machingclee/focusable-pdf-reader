@@ -5,11 +5,9 @@
  * document:
  *
  * - A `[note:<id>]` reference names a note, and a note is a band of a page of a
- *   PDF. So "show me this note" means a viewer of its own: a window opened on
- *   that document in single page mode, notes column folded, with the reading
- *   strip parked on that strip — the same parked band the viewer shows when a
- *   card is clicked or a badge is double-clicked, in a window that is
- *   independent of whatever the reader was doing.
+ *   PDF. A window opened for it is a viewer on that document in single page mode,
+ *   notes column folded, with the reading strip parked on that strip — the same
+ *   parked band any window shows when it is told to stand on a note.
  * - An `[annotation:<id>]` reference names a piece of text pinned to a point on a
  *   page. The same kind of window, with nothing parked: the page is scrolled so
  *   that point sits on the reading line, a fifth of the way down — the place a
@@ -19,11 +17,11 @@
  *   PDF beside the one already on screen, so it opens like a window of its own
  *   and nothing is parked in it.
  *
- * A reference only *needs* a window of its own when no window has that document
- * open: a subwindow that does is told to stand on the passage instead, and shows
- * it exactly the way a window opened on it would (`ViewerEvent` in
- * `windowBridge.ts`, chosen by `openViewers.ts`). So this request is what a
- * reference viewer is *made* with, not what every reference click produces.
+ * A passage only *needs* a window of its own when no window has that document open:
+ * the window reading it stands on the passage instead, and shows it exactly the way a
+ * window opened on it would (`ViewerEvent` in `windowBridge.ts`, chosen by
+ * `openViewers.ts`). So this request is what such a window is *made* with, not what
+ * every note click produces.
  *
  * The window is the app's own viewer (`App`), so the request travels in the URL
  * it was created with rather than through the bridge: there is no shared context

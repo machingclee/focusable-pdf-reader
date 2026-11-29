@@ -377,9 +377,10 @@ export type MarkdownPreviewerProps = {
   /**
    * Show the note a `[note:<id>]` reference points at.
    *
-   * The preview is a place where a note is read, so a reference must answer here
-   * the way it answers in a card: the host opens a window of its own for that
-   * note. Without the handler a reference stays a thing to read.
+   * The preview is a place where a note is read, so a reference must answer here the
+   * way it answers in a card: the note is shown where its document is — this window
+   * when it is reading that PDF, a window on it otherwise. Without the handler a
+   * reference stays a thing to read.
    */
   onRevealNote?: NoteReveal | null;
   /** Show the PDF a referenced annotation is pinned to. */

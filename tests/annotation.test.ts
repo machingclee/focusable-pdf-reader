@@ -11,6 +11,7 @@ import {
   ANNOTATION_WIDTH_DEFAULT_PT,
   ANNOTATION_WIDTH_MIN_PT,
   annotationAtPoint,
+  annotationDotPt,
   annotationFontPt,
   annotationLinePt,
   annotationMark,
@@ -307,9 +308,17 @@ describe("annotationMark", () => {
   });
 });
 
+/** A circle a paint laid down: the mark's own geometry, in canvas pixels. */
+type PaintedDot = { x: number; y: number; radius: number };
+
 /** A canvas that records what a paint laid on it, without a browser. */
-function recordedCanvas(width: number): { canvas: HTMLCanvasElement; calls: string[] } {
+function recordedCanvas(width: number): {
+  canvas: HTMLCanvasElement;
+  calls: string[];
+  dots: PaintedDot[];
+} {
   const calls: string[] = [];
+  const dots: PaintedDot[] = [];
   const context = {
     textBaseline: "top",
     globalAlpha: 1,
@@ -326,13 +335,10 @@ function recordedCanvas(width: number): { canvas: HTMLCanvasElement; calls: stri
       /* the paint is in canvas pixels already */
     },
     beginPath() {
-      /* the path is the pin's own box */
+      /* the path is the pin's mark */
     },
-    roundRect() {
-      /* the pin's corner */
-    },
-    rect() {
-      /* the fallback corner, unused when roundRect exists */
+    arc(x: number, y: number, radius: number) {
+      dots.push({ x, y, radius });
     },
     fill() {
       calls.push("pin");
@@ -341,7 +347,11 @@ function recordedCanvas(width: number): { canvas: HTMLCanvasElement; calls: stri
       calls.push(`text:${text}`);
     },
   };
-  return { canvas: { width, height: 120, getContext: () => context } as unknown as HTMLCanvasElement, calls };
+  return {
+    canvas: { width, height: 120, getContext: () => context } as unknown as HTMLCanvasElement,
+    calls,
+    dots,
+  };
 }
 
 describe("paintAnnotationsOnPage", () => {
@@ -370,6 +380,36 @@ describe("paintAnnotationsOnPage", () => {
     const { canvas, calls } = recordedCanvas(200);
     paintAnnotationsOnPage(canvas, [pinned(190, 120, "at the edge")], band, { writing: false });
     expect(calls.filter((call) => call === "pin")).toHaveLength(1);
+  });
+
+  test("the mark is a dot centred in the handle's box", () => {
+    // The box is what a press and a drag hold; the dot is what the paper shows. It is
+    // the same dot on the page and in a picture of it, so a preview and the file agree.
+    const row = pinned(20, 120, "hello");
+    const mark = annotationMark(row, band, 200)!;
+    const { canvas, dots } = recordedCanvas(200);
+    paintAnnotationsOnPage(canvas, [row], band, { writing: false });
+    expect(dots).toHaveLength(1);
+    const [dot] = dots as [PaintedDot];
+    expect(dot.x).toBeCloseTo(mark.pin.left + mark.pin.width / 2, 5);
+    expect(dot.y).toBeCloseTo(mark.pin.top + mark.pin.height / 2, 5);
+    // Smaller than the box, so the page's own words read at the mark's corners.
+    expect(dot.radius * 2).toBeCloseTo(annotationDotPt(mark.pin.width), 5);
+    expect(dot.radius * 2).toBeLessThan(mark.pin.width);
+  });
+});
+
+describe("the pin's two sizes", () => {
+  test("the mark is smaller than the handle it is drawn in", () => {
+    // The handle is the layout's pin, so a press lands in the square it always did; the
+    // mark is the circle inside it, and smaller is the whole point of the change.
+    const dot = annotationDotPt(ANNOTATION_PIN_PT);
+    expect(dot).toBeLessThan(ANNOTATION_PIN_PT);
+    // Centred in the box: half of what is left over stands on each side of the dot.
+    expect((ANNOTATION_PIN_PT - dot) / 2).toBeGreaterThan(1);
+    // Small, not a speck: a mark under the smallest writing the page draws would be a
+    // dot the reader has to hunt for, which is worse than one that is too loud.
+    expect(dot).toBeGreaterThanOrEqual(5);
   });
 });
 

@@ -6,11 +6,13 @@ import {
   getNotesWindow,
   isNotesWindow,
   isTauri,
+  isViewerSubwindowLabel,
   notesOwnerLabel,
   notesWindowLabel,
   openAppWindow,
   openDocumentViewerWindow,
   openReferenceViewerWindow,
+  originalWindowLabels,
   parseNotesContext,
   parseShowAnnotationRequest,
   parseShowNoteRequest,
@@ -19,6 +21,8 @@ import {
   showNoteInViewerWindow,
   subscribe,
   referencePlacementFor,
+  samePassageDocument,
+  showPassageInViewer,
   type NotesContext,
 } from "../src/windowBridge";
 
@@ -255,5 +259,82 @@ describe("the messages a viewer sends a viewer", () => {
     // the viewer that owns it, these are two viewers talking.
     expect(ViewerEvent.ShowNote).not.toContain("notes:");
     expect(ViewerEvent.ShowAnnotation).not.toContain("notes:");
+  });
+});
+
+describe("which windows a note may be shown in", () => {
+  /*
+   * The rule the whole unification rests on: a note preview never moves the window
+   * it was clicked in, and a PDF never gets a second *subwindow* — the subwindows
+   * are one per document, while an original window (the main one, a full copy, the
+   * notes column) may hold the same PDF at the same time as one of them.
+   */
+  test("the subwindow families are the two the app opens beside a document", () => {
+    expect(isViewerSubwindowLabel("viewer-note-m8x0-1")).toBe(true);
+    expect(isViewerSubwindowLabel("viewer-doc-7")).toBe(true);
+  });
+
+  test("the windows the reader reads in are originals, not subwindows", () => {
+    // A note click in any of these is answered elsewhere: the main window, a full
+    // copy of the app, and the popped-out notes column.
+    for (const label of ["main", "app-3", "notes", "notes-app-main"]) {
+      expect(isViewerSubwindowLabel(label)).toBe(false);
+    }
+  });
+
+  test("every live label is sorted into one of the two kinds", () => {
+    const live = ["main", "app-3", "notes-app-main", "viewer-note-a", "viewer-doc-7"];
+    expect(originalWindowLabels(live)).toEqual(["main", "app-3", "notes-app-main"]);
+  });
+
+  test("a window kind nobody listed is an original, so a passage cannot move it", () => {
+    // A prefix added later defaults to "the reader's own window" rather than to
+    // "hand a passage to it".
+    expect(originalWindowLabels(["something-new-1"])).toEqual(["something-new-1"]);
+  });
+
+  test("the same document is the same id, whatever its path says", () => {
+    // A legacy path is upgraded to its library copy during an open, so the two
+    // strings naming one document can differ; the row's id is what decides.
+    expect(
+      samePassageDocument(
+        { filePath: "/library/abc.pdf", id: 7 },
+        { filePath: "/Users/me/legacy.pdf", id: 7 },
+      ),
+    ).toBe(true);
+  });
+
+  test("the path is the fallback when one side has no id yet", () => {
+    // A window that has only just opened the file may not have its row's id.
+    expect(
+      samePassageDocument({ filePath: "/a.pdf", id: 7 }, { filePath: "/a.pdf", id: null }),
+    ).toBe(true);
+    expect(
+      samePassageDocument({ filePath: "/a.pdf", id: null }, { filePath: "/b.pdf", id: null }),
+    ).toBe(false);
+  });
+
+  test("a window showing nothing has no passage's document", () => {
+    expect(
+      samePassageDocument({ filePath: "/a.pdf", id: 7 }, { filePath: null, id: null }),
+    ).toBe(false);
+  });
+
+  test("the opener cannot reach a window outside Tauri, so it reports failure", async () => {
+    // The web build has no second window: the viewer there shows the passage itself.
+    expect(
+      await showPassageInViewer({
+        document: { filePath: "/a.pdf", id: 7 },
+        self: { filePath: "/a.pdf", id: 7 },
+        target: { kind: "note", strip: { id: 1, page_number: 2, top: 10, height: 20, page_height: 800 } },
+      }),
+    ).toBe("failed");
+    expect(
+      await showPassageInViewer({
+        document: { filePath: "/a.pdf", id: 7 },
+        self: { filePath: "/b.pdf", id: 9 },
+        target: { kind: "annotation", annotation: { id: 3, page_number: 2, y: 100 } },
+      }),
+    ).toBe("failed");
   });
 });

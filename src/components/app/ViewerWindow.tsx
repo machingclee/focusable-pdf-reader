@@ -67,6 +67,7 @@ import { usePinGesture, type AnnotationDrag, type AnnotationPress } from "../../
 import { usePdfSearch } from "../../components/search/usePdfSearch";
 import { searchCleared } from "../../store/slices/searchSlice";
 import { useScrollerPlace } from "../../components/pdf-page/useScrollerPlace";
+import { useNotesScrollPlace } from "../../components/notes/useNotesScrollPlace";
 import { usePdfDocumentSession } from "../../components/pdf-page/usePdfDocumentSession";
 import { useBandLayout, type DragLock } from "../../components/stage/useBandLayout";
 import { useSavedStripStanding } from "../../components/stage/useSavedStripStanding";
@@ -99,7 +100,9 @@ import { resolvePdfLinkDestination } from "../../pdfLinks";
 import { openExternalLink } from "../../markdown/links";
 import { findParagraphAt, paragraphBoxesFromTextLayer } from "../../paragraph";
 
-import { placeStripPoint, STRIP_LINE_FRACTION } from "../../stripLine";
+import { placeStripPoint, STRIP_LINE_FRACTION, type StripPlacement } from "../../stripLine";
+import { restoreReady } from "../../restoreScroll";
+import { bandPlacement, bandSnapshot } from "../../scrollBand";
 import { stripSelectBand } from "../../stripSelect";
 import { zoomAnchorInArea } from "../../zoomAnchor";
 import {
@@ -150,6 +153,7 @@ import {
   selectPendingEditId,
   selectRevealStripId,
   selectToast,
+  stripMarked,
   stripRevealed,
   toastShown,
 } from "../../store/slices/panelsSlice";
@@ -170,10 +174,14 @@ import {
 } from "../../store/slices/viewerSlice";
 import { store } from "../../store/store";
 import {
+  activePdfScrollBand,
+  activePdfScrollNotes,
   activePdfScrollOffset,
   goToNextPdfScroll,
   goToPreviousPdfScroll,
+  recordPdfScrollPosition,
   settleActivePdfScroll,
+  type PdfScrollBand,
 } from "../../store/slices/appSlice";
 import { parseViewerRequest } from "../../viewerRequest";
 import {
@@ -181,17 +189,16 @@ import {
   isTauri,
   openAppWindow,
   openDocumentViewerWindow,
-  openReferenceViewerWindow,
   parseShowAnnotationRequest,
   parseShowNoteRequest,
   publishViewerDocument,
-  referencePlacementFor,
-  showAnnotationInViewerWindow,
-  showNoteInViewerWindow,
+  showPassageInViewer,
   subscribe,
   type NotesContext,
+  type PassageDocument,
+  type PassageOutcome,
+  type PassageTarget,
   type ShowAnnotationRequest,
-  type ShowNoteRequest,
   type StripBand,
 } from "../../windowBridge";
 import { savedStripGeometry } from "../../stripAnchor";
@@ -263,12 +270,34 @@ export function ViewerWindow() {
   const stripSelectRef = useRef<HTMLDivElement>(null);
   const parkedCenterYRef = useRef<number | null>(null);
   const contentLockRef = useRef<ContentLock | null>(null);
+  /**
+   * The saved strip the band stands for, as the layout passes read it.
+   *
+   * It is a render value (`displayStripId`), but a scroll mark records it long
+   * after the render that set it, so the newest is kept here.
+   */
+  const displayStripIdRef = useRef<number | null>(null);
+  /**
+   * The band's layout pass, for the moves that run before it exists.
+   *
+   * A history step is written above the band's own hook — it is a viewer command,
+   * and the band is laid out further down — so the pass is read through here
+   * instead of being reordered into a tangle of forward references.
+   */
+  const layoutOverlaysRef = useRef<() => void>(() => { });
   const dragLockRef = useRef<DragLock | null>(null);
   const zoomRef = useRef(1);
   const stripHeightRef = useRef(DEFAULT_STRIP);
   const stripBlurRef = useRef(DEFAULT_BLUR);
   const cursorRef = useRef<{ x: number; y: number } | null>(null);
   const jumpingToPage = useRef<number | null>(null);
+  /**
+   * Until when a page restore owns the scroll, in epoch ms — `0` when none does.
+   *
+   * Published to the place-keeping corrections, which stand down while it is live
+   * (`usePlaceRestore`, `useScrollAnchor`).
+   */
+  const restoreHoldUntil = useRef(0);
   /**
    * The offset the page column carries when the scroller cannot move far enough to
    * hold the word a zoom was centred on — a sheet smaller than the page area, or
@@ -1448,6 +1477,7 @@ export function ViewerWindow() {
   recentsRef.current = recents;
   currentPageRef.current = currentPage;
   focusModeRef.current = focusMode;
+  displayStripIdRef.current = displayStripId;
   remarkedStripsRef.current = remarked;
 
   /**
@@ -1562,6 +1592,45 @@ export function ViewerWindow() {
    */
 
   /**
+   * The band as a scroll mark should remember it, or null when it is not drawn.
+   *
+   * Read when a mark is recorded — a resting offset is the place the band was left
+   * at — so it measures what the overlay is actually drawing: the passage the band
+   * is locked to, or where it stands in the reading area, plus the height it had.
+   * The saved strip it stands for travels too, so walking back names the card the
+   * reader was reading rather than leaving the column pointing at the last one.
+   */
+  const readScrollBand = useCallback((): PdfScrollBand | null => {
+    const stage = stageRef.current;
+    const lock = contentLockRef.current;
+    return bandSnapshot({
+      on: focusModeRef.current,
+      heightPt: stripHeightRef.current,
+      stripId: displayStripIdRef.current,
+      lock: lock ? { page: lock.page, fracY: lock.fracY } : null,
+      centerY: parkedCenterYRef.current,
+      stageHeight: stage ? stage.getBoundingClientRect().height : 0,
+    });
+  }, []);
+
+  /**
+   * The third thing a place is: where the notes column stood.
+   *
+   * The column is its own scroller, in a component the viewer does not own, so its
+   * box is handed up (`registerListScroller`) and its place is read and written here
+   * — beside the page's, because a step has to move both. A click in the column is
+   * the gesture that makes the two matter together: the list is scrolled to the card
+   * the reader clicked, and the page jumps to that card's passage, so going back has
+   * to undo both or the column is left pointing at the card they just came from.
+   */
+  const notesPlace = useNotesScrollPlace({
+    pageTop: () => scrollerRef.current?.scrollTop ?? 0,
+    canRecord: () => pendingPageRestore.current === null,
+  });
+  const readNotesPlace = notesPlace.read;
+  const applyNotesPlace = notesPlace.apply;
+
+  /**
    * The scroller's place: which page is being read, and the marks the history
    * walks. Both are read from what is on screen, so they live together.
    */
@@ -1572,8 +1641,59 @@ export function ViewerWindow() {
     jumpingToPage,
     onPageShown: setCurrentPage,
     relayout: { zoom, railOpen: showThumbs, railWidth },
+    band: readScrollBand,
+    notes: readNotesPlace,
   });
 
+  /**
+   * Write down the place the reader is standing on *before* a move takes them away.
+   *
+   * `useScrollerPlace` records places where the scroller came to rest, which is what
+   * keeps a flick through the document from filling the history. A press is different:
+   * it happens at a moment of the reader's choosing, and the three parts of the place
+   * are read live at it — the page (which may have moved inside the recorder's
+   * debounce), the band, and where the notes column is scrolled to. That last one is
+   * the point of it: a card clicked in the column is a place left, and the list often
+   * stopped scrolling a fraction of a second before the press, so a mark written from
+   * the resting page alone would carry the offset from before.
+   *
+   * It is also the mark the step back lands on: without it a card click would be a
+   * jump from an offset the history never wrote, and back would go to the place before
+   * the reader had finished scrolling to the card they clicked.
+   */
+  const rememberPlace = useCallback(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    dispatch(
+      recordPdfScrollPosition({
+        top: scroller.scrollTop,
+        band: readScrollBand(),
+        notes: readNotesPlace(),
+      }),
+    );
+  }, [dispatch, readNotesPlace, readScrollBand]);
+
+  /**
+   * A band that changed while the page stood still is still news about the place
+   * the reader is on.
+   *
+   * Parking a saved strip with the reader's page already on it (`keepScroll`), a
+   * resize of the band and a step onto a mark with a different band all move what
+   * the place *was* without moving the scroller, so nothing else would record it.
+   * The mark is rewritten in place — the offset is the same one — and the recording
+   * debounce's later answer for that offset rewrites it to the same thing. The
+   * column's place travels with it, because a place is all three of its parts and
+   * this is the one place that writes a mark for a page that did not move.
+   */
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!pdf || !scroller) return;
+    // A park that is still being answered is not a place yet: the restore is about
+    // to move the scroll to the strip, and the mark it leaves is the place worth
+    // keeping (`parkSavedStrip` writes the request, `usePlaceRestore` answers it).
+    if (pendingPageRestore.current !== null) return;
+    rememberPlace();
+  }, [displayStripId, focusMode, pdf, pendingPageRestore, rememberPlace, stripHeight]);
 
   /** Put the page column's own offset on it. */
   const applyPan = useCallback((next: PanPoint) => {
@@ -1611,12 +1731,13 @@ export function ViewerWindow() {
     settleScrollTop: (top) => dispatch(settleActivePdfScroll(top)),
     pan: panRef,
     applyPan,
+    restoreHoldUntil,
     trigger: { zoom, layout: pageLayout },
   });
 
-  const scrollScrollerTo = useCallback((node: HTMLElement, block: "start" | "center") => {
+  const scrollScrollerTo = useCallback((node: HTMLElement, block: "start" | "center"): number | null => {
     const scroller = scrollerRef.current;
-    if (!scroller) return;
+    if (!scroller) return null;
     // The jump decides where the pages sit, so the zoom's own offset goes first and
     // the offset arithmetic below measures the pages where the scroll puts them.
     resetPan();
@@ -1639,7 +1760,11 @@ export function ViewerWindow() {
     } else if (overflowsLeft && !overflowsRight) {
       left += nodeRect.left - scrollerRect.left - 12;
     }
-    scroller.scrollTo({ top: Math.max(0, top), left: Math.max(0, left) });
+    const offset = Math.max(0, top);
+    scroller.scrollTo({ top: offset, left: Math.max(0, left) });
+    // What the offset was *asked* to be: the scroller clamps it to its own end, and
+    // a restore checks the readback against that (`restoreScroll.ts`).
+    return offset;
   }, [resetPan]);
 
   const goToPage = useCallback((index: number) => {
@@ -1743,25 +1868,100 @@ export function ViewerWindow() {
 
 
   /**
+   * Put the band back the way the mark the reader is standing on had it.
+   *
+   * A place is not only an offset: walking back to a passage read with the band
+   * parked on a saved strip has to bring that band back — its height, the row it
+   * stands for, and the words it is locked to — or the reader arrives at the right
+   * page with the band still naming whatever they were reading afterwards, usually
+   * somewhere off screen, which reads as "the step did nothing".
+   *
+   * The lock is in page coordinates and is written before the offset, so the scroll
+   * event that follows lays the band out against the pages' new boxes. A mark with
+   * no band turns focus mode off: that place was read without one, and leaving the
+   * band on would keep it pointing at a passage the reader has walked away from.
+   */
+  const applyScrollBand = useCallback(
+    (band: PdfScrollBand | null) => {
+      if (!band) {
+        setFocusMode(false);
+        return;
+      }
+      const stage = stageRef.current;
+      const placement = bandPlacement(band, stage ? stage.getBoundingClientRect().height : 0);
+      contentLockRef.current = placement.lock;
+      parkedCenterYRef.current = placement.centerY;
+      const height = clamp(band.heightPt, MIN_STRIP, MAX_STRIP);
+      // The layout pass reads the ref, not the render: the band must be the height
+      // of the place being walked to in the frame the scroll lands, not the next.
+      stripHeightRef.current = height;
+      setStripHeight(height);
+      setDisplayStripId(band.stripId);
+      setFocusMode(true);
+    },
+    [setDisplayStripId, setFocusMode, setStripHeight],
+  );
+
+  /**
    * Back walks to the previous mark's offset (`prev` of the mark we leave).
    * Forward walks to the next mark's `current`. The index moves first, so the
    * scroll event that follows names a place the list already stands on and the
-   * recorder does not append it.
+   * recorder does not append it. The mark's band goes back with the offset: a
+   * place is where the page is **and** what was reading it.
+   *
+   * The notes column is the third part, and it moves in the same press rather than
+   * after it: the page, the band and the column's own scroll are one place, and the
+   * step that restored only the first two would land on the right passage with the
+   * column still on the card the reader left. A place that names a strip also points
+   * the column at that card, so arriving at a note is *shown* to be about the note —
+   * the same mark a badge's click leaves — without scrolling the column away from the
+   * offset it has just been given. Neither direction is special: the answer is about
+   * the place being arrived at, so going forward to a note marks it exactly as coming
+   * back to one does.
    */
   const stepPdfScrollHistory = useCallback((direction: -1 | 1) => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
+    // Whatever the step lands on, the place it leaves has to be one the forward
+    // button can come back to — including a scroll that is still inside the
+    // recorder's debounce.
+    rememberPlace();
     const before = store.getState().app.pdfScrollIndex;
     dispatch(direction < 0 ? goToPreviousPdfScroll() : goToNextPdfScroll());
     const next = store.getState().app;
     if (next.pdfScrollIndex === before) return;
     const wanted = activePdfScrollOffset(next);
     if (wanted == null) return;
+    const band = activePdfScrollBand(next);
+    const notes = activePdfScrollNotes(next);
+    applyScrollBand(band);
+    applyNotesPlace(notes);
+    /* A place that names a strip points the column at that card — the ring and the
+       wobble a badge's click gives it — so arriving at a note, forwards or back, is
+       *shown* to be about that note and not only about the page.
+
+       Where the card is put is decided by whether the place knows where the column was.
+       It usually does, and then the list is left exactly where the step has just put it:
+       the column's own offset is part of the place, and re-placing the card on the
+       list's line would scroll away from it. A place recorded before the column had a
+       place of its own knows nothing, and there the card is also placed — pointing at a
+       card nobody can see is no answer, so that case is answered the way a badge is.
+
+       A place with no strip answers with no strip, which drops the mark the last place
+       left: the column shows where the reader *is*. And the popped-out column is not in
+       this window, so there is nothing here to point at either. */
+    if (!notesDetached) {
+      dispatch(stripMarked({ id: band?.stripId ?? null, place: notes == null }));
+    }
     const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
     const top = Math.min(wanted, max);
     if (top !== wanted) dispatch(settleActivePdfScroll(top));
     scroller.scrollTop = top;
-  }, [dispatch]);
+    // A step that lands on the offset it is already on emits no scroll event, and a
+    // band whose lock changed without the page moving still has to be drawn there.
+    layoutOverlaysRef.current();
+    window.requestAnimationFrame(() => layoutOverlaysRef.current());
+  }, [applyNotesPlace, applyScrollBand, dispatch, notesDetached, rememberPlace]);
 
   /**
    * Scroll so a point on a page sits just under the top of the window.
@@ -1987,6 +2187,7 @@ export function ViewerWindow() {
       zoom,
     },
   });
+  layoutOverlaysRef.current = layout.layoutOverlays;
 
   /**
    * The keyboard: every key the viewer answers, in one order. The map itself is
@@ -2038,21 +2239,6 @@ export function ViewerWindow() {
     };
   }, []);
 
-
-  /**
-   * Put a page point on the band line.
-   *
-   * A saved strip is opened by scrolling its page until the strip's own centre
-   * sits on the strip line (`STRIP_LINE_FRACTION`, a fifth of the way down the
-   * stage), leaving most of the page below the band. Scrolling the page to the
-   * viewport top instead — what this did before — let the strip's position on its
-   * page decide where the band landed, so walking through a list of strips
-   * bounced both the band and the page around.
-   *
-   * Near the first or last page there is not enough document to scroll that far,
-   * so the band is parked wherever the strip actually ended up: still on the
-   * strip, just not on the line.
-   */
   /**
    * Put a page point on the reading line.
    *
@@ -2060,9 +2246,13 @@ export function ViewerWindow() {
    * that annotation": scroll the page until `fracY` of it sits `pointOffsetPx`
    * below `STRIP_LINE_FRACTION` of the stage, and report where it ended up — short
    * of the line at either end of the document, where the scroll clamps.
+   *
+   * The placement is returned rather than only written, because the restore that
+   * asked for it has to know where the scroll went: a write the box was not big
+   * enough to take is a request answered by nothing (`restoreScroll.ts`).
    */
   const alignPagePoint = useCallback(
-    (node: HTMLElement, fracY: number, pointOffsetPx: number): number | null => {
+    (node: HTMLElement, fracY: number, pointOffsetPx: number): StripPlacement | null => {
       const scroller = scrollerRef.current;
       const stage = stageRef.current;
       if (!scroller || !stage) return null;
@@ -2079,7 +2269,7 @@ export function ViewerWindow() {
         maxScrollTop: scroller.scrollHeight - scroller.clientHeight,
       });
       scroller.scrollTop = placement.scrollTop;
-      return placement.centerY;
+      return placement;
     },
     [],
   );
@@ -2091,12 +2281,13 @@ export function ViewerWindow() {
    * line instead pushed the start of a tall strip out of the top of the viewport.
    */
   const alignStripUnderBand = useCallback(
-    (node: HTMLElement, fracY: number) => {
+    (node: HTMLElement, fracY: number): StripPlacement | null => {
       const bandPx = stripScreenPx(stripHeightRef.current, zoomRef.current);
-      const centerY = alignPagePoint(node, fracY, bandPx / 2);
-      if (centerY === null) return;
-      parkedCenterYRef.current = centerY;
+      const placement = alignPagePoint(node, fracY, bandPx / 2);
+      if (!placement) return null;
+      parkedCenterYRef.current = placement.centerY;
       layout.layoutOverlays();
+      return placement;
     },
     [alignPagePoint, layout],
   );
@@ -2106,8 +2297,15 @@ export function ViewerWindow() {
    * (and the strip it asked to stand on), and the last document on launch.
    *
    * Declared down here, after the band's layout, because a strip restore has to
-   * move the scroll and the band together.
+   * move the scroll and the band together. The page area's measured size goes with
+   * it: the restore waits for a box it can actually scroll in, which is what stops
+   * a window opened on a note from landing on page one (`restoreScroll.ts`).
    */
+  const scrollPageTop = useCallback(
+    (node: HTMLElement) => scrollScrollerTo(node, "start"),
+    [scrollScrollerTo],
+  );
+
   usePlaceRestore({
     pdf,
     scrollerRef,
@@ -2117,8 +2315,16 @@ export function ViewerWindow() {
     skipUntilZoom: skipRestoreUntilZoom,
     restoreTick,
     zoom,
-    scrollToPage: (node) => scrollScrollerTo(node, "start"),
+    area: stage.size,
+    scrollToPage: scrollPageTop,
     alignStripUnderBand,
+    // The spread's first page, so Two Pages names the page the counter and the
+    // rail agree on — the same answer a jump gives (`goToPage`).
+    showPage: (page) => setCurrentPage(spreadStart(page, pageLayoutRef.current)),
+    holdUntil: restoreHoldUntil,
+    // A window opened on a passage opens *that* document: opening the last one read
+    // first would race the request, and show the wrong file until it lost.
+    restoreOnLaunch: !isViewerWindow,
     recents,
     openRecent: openViaLibrary,
   });
@@ -2572,6 +2778,8 @@ export function ViewerWindow() {
    */
   const parkSavedStrip = useCallback(
     (strip: StripBand, options: { keepScroll?: boolean } = {}) => {
+      // The place the press is leaving, written down before the park moves anything.
+      rememberPlace();
       const pageHeight = strip.page_height > 0 ? strip.page_height : 1;
       const fracY = (strip.top + strip.height / 2) / pageHeight;
       const lock = { page: strip.page_number, fracY };
@@ -2602,7 +2810,7 @@ export function ViewerWindow() {
       pendingPageRestore.current = strip.page_number;
       session.bumpRestore();
     },
-    [layout],
+    [layout, rememberPlace],
   );
 
   /**
@@ -2618,6 +2826,7 @@ export function ViewerWindow() {
     annotation: referenceAnnotation,
     pdf,
     scrollerRef,
+    area: stage.size,
     parkStrip: parkSavedStrip,
     revealStrip: setRevealStripId,
     alignPagePoint,
@@ -2647,7 +2856,8 @@ export function ViewerWindow() {
   }, [openPath]);
 
   /**
-   * Stand this window on a saved strip, the way a card's click does.
+   * Stand this window on a saved strip, the way a viewer window opened on the note
+   * is told to.
    *
    * The band goes over the strip — focus mode on, the page scrolled so the strip
    * sits on the reading line — and the strip is named for the notes column, which
@@ -2658,10 +2868,27 @@ export function ViewerWindow() {
    */
   const showStripHere = useCallback(
     (strip: StripBand) => {
+      // The passage is on the page, so the page comes up first: a window asked to
+      // stand on a strip while it was browsing the Dashboard would otherwise move
+      // its band where nobody can see it.
+      switchView("pdf");
       setRevealStripId(strip.id);
       parkSavedStrip(strip);
     },
-    [parkSavedStrip, setRevealStripId],
+    [parkSavedStrip, setRevealStripId, switchView],
+  );
+
+  /**
+   * Show a note here: the band on its strip, the page scrolled under it.
+   *
+   * The web-build answer, and the "here" half of the shared rule below.
+   */
+  const showNoteHere = useCallback(
+    (strip: StripBand) => {
+      showNotes();
+      showStripHere(strip);
+    },
+    [showNotes, showStripHere],
   );
 
   /**
@@ -2692,6 +2919,77 @@ export function ViewerWindow() {
     [switchView],
   );
 
+  /**
+   * Show a passage where its document is — the one answer a note or a pin click gets.
+   *
+   * A card's page picture (in the Dashboard's strips pane, the docked column, the
+   * popped-out column), a `[note:<id>]` reference nested inside a note or a pin, and
+   * an `[annotation:<id>]` reference all come through here, and the rule is the
+   * document's (`showPassageInViewer` in `windowBridge.ts`):
+   *
+   * - **This window, when it has that document** — shown where the reader already is.
+   *   That is what the column of the open PDF means, what a nested reference pointing
+   *   into the same document means, and what the Dashboard listing the document on
+   *   screen means: no second window on a file already in front of them.
+   * - **The subwindow that has it** — told to stand on the passage and brought forward.
+   *   One subwindow per document, never a second copy of the same file.
+   * - **A window opened on it** — when nothing has that document at all.
+   *
+   * The plain web build has no second window at all, so the passage is shown in this
+   * window when it has the document, and the document is opened here when it does
+   * not — the one place a passage can be shown without a second webview.
+   */
+  const openPassageInWindow = useCallback(
+    async (document: PassageDocument, target: PassageTarget) => {
+      /** The window that has the document shows the passage itself. */
+      const showHere = () => {
+        if (target.kind === "note") showNoteHere(target.strip);
+        else showAnnotationHere({ filePath: document.filePath, annotation: target.annotation });
+      };
+
+      if (isTauri()) {
+        const outcome: PassageOutcome = await showPassageInViewer({
+          document,
+          self: { filePath: openPath, id: openDocumentId },
+          target,
+        });
+        if (outcome === "here") showHere();
+        else if (outcome === "failed") {
+          setSavedToast(
+            target.kind === "note"
+              ? "Could not open the note's window."
+              : "Could not open the annotation's window.",
+          );
+        }
+        return;
+      }
+
+      if (openPath === document.filePath) {
+        showHere();
+        return;
+      }
+      // No second window: the only viewer there is opens the passage's document.
+      if (target.kind === "annotation") {
+        setSavedToast("That annotation is in another PDF.");
+        return;
+      }
+      const was = view;
+      switchView("pdf");
+      if (await openViaLibrary(document.filePath)) showNoteHere(target.strip);
+      else switchView(was);
+    },
+    [
+      openDocumentId,
+      openPath,
+      openViaLibrary,
+      setSavedToast,
+      showAnnotationHere,
+      showNoteHere,
+      switchView,
+      view,
+    ],
+  );
+
   useEffect(() => {
     if (!pendingAnnotationSpot) return;
     if (pendingAnnotationSpot.filePath !== openPath) {
@@ -2704,11 +3002,15 @@ export function ViewerWindow() {
     if (height <= 0) return;
     const node = scrollerRef.current?.querySelector<HTMLElement>(`[data-page="${page}"]`);
     if (!node) return;
+    // The page area has to be laid out before a scroll is a place in it: a request
+    // that arrives a frame early keeps its place and waits for the measurement
+    // (the same gate the strip restore uses — `restoreScroll.ts`).
+    if (!restoreReady(stage.size, { height: node.getBoundingClientRect().height })) return;
     setPendingAnnotationSpot(null);
     alignPagePoint(node, annotationPointFrac(annotation, height), 0);
     setCurrentPage(page);
     setFoundAnnotationId(annotation.id);
-  }, [alignPagePoint, openPath, pdf, pendingAnnotationSpot, setCurrentPage]);
+  }, [alignPagePoint, openPath, pdf, pendingAnnotationSpot, setCurrentPage, stage.size]);
 
   /* The other window's click: "you have this document, stand on this strip." */
   useEffect(() => {
@@ -2731,62 +3033,29 @@ export function ViewerWindow() {
   }, [showAnnotationHere]);
 
   /**
-   * Show a referenced annotation: scroll the PDF viewer onto the pin.
+   * Show a referenced annotation: the page comes up with the pin's point a fifth of
+   * the way down it, the pin ringed once, and nothing else moves.
    *
-   * One function for every view — the docked column, the popped-out column and the
-   * Dashboard tab answer a click the same way: the page comes up with the pin's
-   * point a fifth of the way down it, the pin ringed once, and nothing else moves.
-   * That is what a reference asks for: where the thing is, not a reading window of
-   * its own.
-   *
-   * The window that answers is one already showing that PDF, and a click made in
-   * such a window is answered in it — the original window included, since the reader
-   * is looking at that page and the scroll is the smallest answer (`selfMayAnswer`).
-   * A subwindow that has the document is told to stand on the pin: it comes forward
-   * and scrolls exactly as this window would have. Only when no window has the
-   * document is a viewer opened, and then one per click: a chain of references into
-   * a PDF nobody has open would otherwise be a window per link. The plain web build
-   * has no second window, so there the answer is the open document's own viewer —
-   * and only when it is that document.
+   * One function for every view — the docked column, the popped-out column, a note's
+   * card, a pin's own writing and the Dashboard tab — and the same rule a note
+   * reference gets (`openPassageInWindow`): a pin whose document this window has is
+   * shown here, one whose document a subwindow has moves that window onto it, and only
+   * a pin no window has opens one of its own. It is not a reading window of its own:
+   * what a reference asks for is where the thing is.
    */
   const showReferencedAnnotation = useCallback(
     async (annotation: AnnotationWithDocument) => {
       const document = annotation.pdf_document;
       if (!document) return;
-
-      const request: ShowAnnotationRequest = {
-        filePath: document.file_path,
-        annotation: { id: annotation.id, page_number: annotation.page_number, y: annotation.y },
-      };
-
-      if (isTauri()) {
-        const placement = await referencePlacementFor(document.file_path, openPath, {
-          selfMayAnswer: true,
-        });
-        if (placement.kind === "here") {
-          showAnnotationHere(request);
-          return;
-        }
-        if (placement.kind === "window" && (await showAnnotationInViewerWindow(placement.label, request))) {
-          return;
-        }
-        try {
-          await openReferenceViewerWindow({ filePath: document.file_path, annotationId: annotation.id });
-          return;
-        } catch (cause) {
-          console.error(cause);
-          setSavedToast("Could not open the annotation's window.");
-          return;
-        }
-      }
-
-      if (openPath !== document.file_path) {
-        setSavedToast(`That annotation is in “${document.name}”.`);
-        return;
-      }
-      showAnnotationHere(request);
+      await openPassageInWindow(
+        { filePath: document.file_path, id: document.id },
+        {
+          kind: "annotation",
+          annotation: { id: annotation.id, page_number: annotation.page_number, y: annotation.y },
+        },
+      );
     },
-    [openPath, showAnnotationHere],
+    [openPassageInWindow],
   );
 
   /**
@@ -2832,7 +3101,13 @@ export function ViewerWindow() {
   useNotesWindowBridge({
     detached: notesDetached,
     context: notesContext,
-    parkStrip: parkSavedStrip,
+    // A card clicked in the popped-out column follows the same rule as one clicked
+    // here: the strip is shown where its document is (`openPassageInWindow`).
+    openNote: (filePath, strip) =>
+      void openPassageInWindow(
+        { filePath, id: strip.pdf_document_id },
+        { kind: "note", strip },
+      ),
     clearReveal,
     clearPendingEdit: () => setPendingNoteEditId(null),
     revealNote: (strip) => void showReferencedNote(strip),
@@ -2860,80 +3135,27 @@ export function ViewerWindow() {
   /**
    * Show the note a `[note:<id>]` reference inside another note points at.
    *
-   * One function for every view, because the answer is the same everywhere, and
-   * the answer is a *window* on that note's document: a reference is
-   * cross-document by design — it was copied out of one document's note and
-   * pasted into another's, or into an annotation's — so a window is the one
-   * answer that works from the docked column, the popped-out column and the
-   * Dashboard tab alike, and it leaves the window the reader was in exactly as it
-   * was.
+   * The same answer a card's page picture gives (`openNoteInWindow`): the note is
+   * shown where its document is. A nested note is cross-document by design — it was
+   * copied out of one document's note and pasted into another's, or into an
+   * annotation's — so it is the *document* that decides: here when this window is
+   * reading that PDF, in the subwindow that has it, or in a window opened for it.
+   * Wherever it lands, the window shows the passage the way a window opened on it
+   * would, so the reader cannot tell which answer they got.
    *
-   * Which window depends on what is already up:
-   *
-   * - **This window, when it is a subwindow already showing that PDF.** Nothing is
-   *   asked of anyone: the reader is in the window that has the note's document,
-   *   so the note is selected here.
-   * - **Another subwindow showing that PDF.** It is told to stand on the note —
-   *   the band parked, the card marked and scrolled to — and brought forward, the
-   *   same answer a viewer window opened on the note gives. One window per document
-   *   is what makes following a chain of references usable; a window per click is a
-   *   window per link.
-   * - **Nothing has it open.** A window of its own, on that document, with the
-   *   band parked on the note (its own `useReferenceViewer` pass places it).
-   *
-   * Only the last case makes a window, and the main window is never the window a
-   * reference is answered in — which is also what lets the same PDF be open in it
-   * and in a subwindow at once.
-   *
-   * Each such window is an independent instance of this app — its own pages, zoom
-   * and store — so nothing it does can disturb the document on this side. The
-   * plain web build has no second window at all, and keeps the docked column's
-   * answer below.
+   * Only the strip's band travels: the note's writing is the card's, read from the
+   * backend by whichever window shows it, the way every other card is.
    */
   const showReferencedNote = useCallback(
     async (strip: NoteWithDocument) => {
       const document = strip.pdf_document;
       if (!document) return;
-
-      if (isTauri()) {
-        const request: ShowNoteRequest = {
-          filePath: document.file_path,
-          strip: {
-            id: strip.id,
-            page_number: strip.page_number,
-            top: strip.top,
-            height: strip.height,
-            page_height: strip.page_height,
-          },
-        };
-        const placement = await referencePlacementFor(document.file_path, openPath);
-        if (placement.kind === "here") {
-          showStripHere(request.strip);
-          return;
-        }
-        if (placement.kind === "window" && (await showNoteInViewerWindow(placement.label, request))) {
-          return;
-        }
-        try {
-          await openReferenceViewerWindow({ filePath: document.file_path, noteId: strip.id });
-          return;
-        } catch (cause) {
-          console.error(cause);
-          setSavedToast("Could not open the note's window.");
-          return;
-        }
-      }
-
-      // The plain web build has no second window: the docked column is the only
-      // viewer there is, and it only ever shows the open PDF.
-      if (openPath === document.file_path) {
-        showNotes();
-        setRevealStripId(strip.id);
-        return;
-      }
-      setSavedToast(`That note is in “${document.name}”.`);
+      await openPassageInWindow(
+        { filePath: document.file_path, id: document.id },
+        { kind: "note", strip },
+      );
     },
-    [openPath, showNotes, showStripHere, setRevealStripId],
+    [openPassageInWindow],
   );
 
   /**
@@ -3100,23 +3322,23 @@ export function ViewerWindow() {
     }
   }, []);
 
+  /**
+   * The Dashboard's strips pane asked to show a note.
+   *
+   * The same answer a card's page picture gives everywhere (`openPassageInWindow`):
+   * the note is shown where its document is — in this window when it is the PDF on
+   * screen, otherwise in a window on it. Clicking a note in the Dashboard is the
+   * reader asking to read that passage, not asking to swap the document in the window
+   * they are browsing in, which is what it used to do.
+   */
   const openStripFromNotes = useCallback(
     async (document: PdfDocumentListItem, strip: Note) => {
-      switchView("pdf");
-
-      // A legacy document's path changes during the open — it is upgraded to its
-      // library copy — so the open has to answer for itself rather than being
-      // checked afterwards against `document.file_path`.
-      const alreadyOpen = openDocRef.current?.path === document.file_path;
-      if (!alreadyOpen && !(await openViaLibrary(document.file_path, document.name))) {
-        // The file moved or was deleted; the open already said so.
-        switchView("dashboard");
-        return;
-      }
-
-      parkSavedStrip(strip);
+      await openPassageInWindow(
+        { filePath: document.file_path, id: document.id },
+        { kind: "note", strip },
+      );
     },
-    [openViaLibrary, parkSavedStrip],
+    [openPassageInWindow],
   );
 
   /**
@@ -3472,7 +3694,11 @@ export function ViewerWindow() {
       toggleHighlightPen: (brushPt) => toggleHighlightPen(brushPt),
       toggleNotesPanel,
       openSearch: search.openSearch,
-      parkStrip: parkSavedStrip,
+      openNote: (filePath, strip) =>
+        void openPassageInWindow(
+          { filePath, id: strip.pdf_document_id },
+          { kind: "note", strip },
+        ),
       revealNote: (note) => void showReferencedNote(note),
       revealAnnotation: (annotation) => void showReferencedAnnotation(annotation),
       detachNotes: () => void detachNotes(),
@@ -3483,9 +3709,9 @@ export function ViewerWindow() {
       detachNotes,
       fitWidth,
       goToPage,
+      openPassageInWindow,
       openWithPicker,
       openViaLibrary,
-      parkSavedStrip,
       search.openSearch,
       showReferencedAnnotation,
       showReferencedNote,
@@ -3725,6 +3951,9 @@ export function ViewerWindow() {
                   width={notesColumn.width}
                   onResizeStart={notesColumn.resizeStart}
                   paneRef={notesPaneRef}
+                  // Where the column is scrolled is part of the place a card click
+                  // leaves, so the column hands its list to the viewer's history.
+                  registerListScroller={notesPlace.register}
                 />
               )}
 

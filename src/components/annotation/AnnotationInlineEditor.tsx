@@ -240,6 +240,8 @@ export function AnnotationInlineEditor({
           <AnnotationCodeEditor
             value={draft}
             fontSize={fontSize}
+            // The name the field it replaced carried, so the swap costs no label.
+            ariaLabel="Annotation text"
             onChange={setDraft}
             onContentHeightChange={applyHeight}
           />

@@ -4,8 +4,16 @@
  * Highlight mode is a property of the open document, so this catch is drawn on
  * every page while the toolbar pen is down. A drag is horizontal, in PDF
  * points, and the release hands the stroke back to be saved on the document.
+ *
+ * The brush itself is not drawn here. `.focus-highlight-stub` is placed in
+ * viewport pixels, and the page column carries a `transform` (the zoom pan), so a
+ * `position: fixed` child of the page would be laid out against the *column*
+ * rather than the window: the cursor then appeared one column-origin away from
+ * the pointer, and the offset grew with every pan. It is portalled to the body,
+ * which is the one box a `transform` up the tree cannot move.
  */
 import { useEffect, useRef, type PointerEvent } from "react";
+import { createPortal } from "react-dom";
 import { currentBrush, horizontalMark, subscribeBrush, type PagePoint } from "../../stripHighlight";
 import { pointerSpot } from "../../pointerSpot";
 
@@ -220,7 +228,10 @@ export function PdfPagePen({
           hideStub();
         }}
       />
-      <div ref={stubRef} className="focus-highlight-stub" hidden />
+      {/* In the body, not in the page: see the note at the top of this file.
+          `placeStub` writes viewport pixels onto it, so the only box it may be
+          laid out against is the window itself. */}
+      {createPortal(<div ref={stubRef} className="focus-highlight-stub" hidden />, document.body)}
     </>
   );
 }

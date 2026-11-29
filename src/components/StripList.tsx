@@ -39,6 +39,7 @@ import { clearNoteReferenceWidth, noteReferenceMarkdown, replaceNoteReferenceWid
 import { formatSavedAt, noteSummary } from "../notesText";
 import { filterNotes, noteMatchesQuery, parseNoteQuery } from "../noteFilter";
 import { clampNoteEditorHeight } from "../noteEditorHeight";
+import type { StripMark } from "../store/slices/panelsSlice";
 import type { AnnotationWithDocument, Note, NoteWithDocument, NoteFolderWithNotes } from "../types/dto";
 import { planStripDrop, type StripGroup } from "../stripOrder";
 import { cardScrollTop } from "../notesScroll";
@@ -214,27 +215,50 @@ export type StripListProps = {
   /** Called once the revealed strip has been found and placed. */
   onRevealHandled?: () => void;
   /**
+   * The strip a place in the page's history names, waiting to be pointed at.
+   *
+   * A step is not a request to *find* a card — the column has already been scrolled
+   * back to where the reader left it (`PdfScrollMark.notes`) — but it is the same note
+   * the band came back to, so the card is marked the way a badge's click marks it: the
+   * ring, the wobble, the folder opened so the card is not hidden. What it must *not*
+   * do is put the card on the list's line, which is the one thing a reveal is for and
+   * would scroll away from the place just restored. `mark.place` is for the place that
+   * has no column offset at all: there the card is found the way a badge finds it.
+   */
+  mark?: StripMark | null;
+  /** Called once the mark has been answered — pointed at, placed, or dropped. */
+  onMarkHandled?: () => void;
+  /**
    * A `[note:<id>]` reference was clicked inside a note: show that note.
    *
-   * The list passes it up rather than revealing anything itself, because the
-   * answer is a window — a "Notes of this PDF" window for the note's document,
-   * with the card marked and scrolled to there — and windows are opened by the
-   * window that owns them: the main window, for every view, and over the bridge
-   * for the popped-out column.
+   * The list passes it up rather than revealing anything itself, because where a note
+   * is shown depends on which document it belongs to — this viewer when it is reading
+   * that PDF, a window on it otherwise — and that is the window that owns the list:
+   * the main window, for every view, and over the bridge for the popped-out column.
    */
   onRevealNote?: (strip: NoteWithDocument) => void;
   /**
    * A `[annotation:<id>]` reference was clicked inside a note: show the PDF it is
    * pinned to, at that pin.
    *
-   * Always a window, so always the host's answer rather than the list's — the same
-   * rule `onRevealNote` follows.
+   * The host's answer rather than the list's, under the same rule `onRevealNote`
+   * follows: the window reading that PDF, or one opened on it.
    */
   onRevealAnnotation?: (annotation: AnnotationWithDocument) => void;
-  /** Ask the viewer to park this strip. */
+  /** Show this strip: its card's page picture was clicked. */
   onOpenStrip: (strip: Note) => void;
   /** Page-level status line, for "note saved" / backend errors. */
   onStatus?: (message: string) => void;
+  /**
+   * The list's own scroller, handed to the host.
+   *
+   * The column is scrolled by the reader, and where it was scrolled to is part of
+   * the place a card click leaves: the scroll history puts it back beside the page
+   * (`useNotesScrollPlace` owns the other end). It arrives and leaves with the list —
+   * a document with no strips has no scroller at all — so it is a callback rather
+   * than a ref object the host would have to keep checking.
+   */
+  registerListScroller?: (node: HTMLDivElement | null) => void;
 };
 
 type MenuState = { x: number; y: number; strip: Note };
@@ -257,10 +281,13 @@ export function StripList({
   onPendingEditHandled,
   revealId = null,
   onRevealHandled,
+  mark = null,
+  onMarkHandled,
   onRevealNote,
   onRevealAnnotation,
   onOpenStrip,
   onStatus,
+  registerListScroller,
 }: StripListProps) {
   const { data: folders = NO_FOLDERS, isLoading, isError, error } = noteFolderApi.endpoints.listFolders.useQuery({
     pdf_document_id: pdfDocumentId,
@@ -542,6 +569,38 @@ export function StripList({
     revealStrip(strip);
     onRevealHandled?.();
   }, [revealId, strips, revealStrip, onRevealHandled, clearFilterFor]);
+
+  /* A step in the page's history names a strip — or names none.
+
+     A strip: point at its card, the way a badge's click does, and leave the list where
+     it is. The scroll is deliberately not touched — the step has just put the column
+     back where the reader left it, and that offset *is* the place — unless the place
+     had no column offset at all, which is what `place` carries.
+
+     None: drop the mark. The column then shows the place the reader is on rather than
+     the one they have come away from, and the next step onto a note is a change again.
+
+     A folded folder is opened either way, because one folded over the card would
+     swallow the mark entirely. The filter is not: it is a lens the reader set on
+     purpose, and unlike a badge — which is a press about *that* card — a step is a
+     press about the place the page is in. A card the filter excludes goes unmarked. */
+  useEffect(() => {
+    if (!mark) return;
+    if (mark.id == null) {
+      markSelected(null);
+      onMarkHandled?.();
+      return;
+    }
+    const strip = strips.find((candidate) => candidate.id === mark.id);
+    // Still loading: the request waits, and the rows arriving run this again.
+    if (!strip) return;
+    if (mark.place) revealStrip(strip);
+    else {
+      setOpen((current) => openGroup(current, strip.note_folder_id));
+      markSelected(strip.id);
+    }
+    onMarkHandled?.();
+  }, [mark, strips, markSelected, onMarkHandled, revealStrip]);
 
   /* Put the card a request asked for on the list's line: a fifth of the way down
      the list, so the note is read with the rest of the list below it. A card with
@@ -1191,7 +1250,9 @@ export function StripList({
           band preview are the list's problem to scroll, not the layout's. */}
       {(folders.length > 0 || unfiled.length > 0) &&
         (!filtering || shownNotes.matched > 0) && (
-          <div className="notes-strip-scroll">
+          // The scroller the host may be keeping the column's place on. A callback
+          // ref, because the box appears (and goes) with the strips.
+          <div className="notes-strip-scroll" ref={registerListScroller}>
             <StripFolderBoard
               // A filtered list draws only the matches, with every group open;
               // the unfiltered one draws the document as it is.

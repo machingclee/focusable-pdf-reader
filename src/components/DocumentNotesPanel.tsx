@@ -21,6 +21,7 @@ import { apiErrorMessage } from "../store/api/baseApi";
 import { SHORTCUT } from "../shortcutHints";
 import { pdfDocumentApi } from "../store/api/pdfDocumentApi";
 import type { AnnotationWithDocument, Note, NoteWithDocument } from "../types/dto";
+import type { StripMark } from "../store/slices/panelsSlice";
 import { StripList } from "./StripList";
 
 export type DocumentNotesPanelProps = {
@@ -36,7 +37,14 @@ export type DocumentNotesPanelProps = {
   filePath: string;
   documentName: string;
   pageCount?: number;
-  /** Ask the viewer to park this strip. */
+  /**
+   * Show this strip: the note card's page picture was clicked.
+   *
+   * The panel belongs to one document, so the passage is shown in the viewer reading
+   * it — this one included, standing the band on the strip — and a window is opened
+   * only for a note that somehow belongs to another PDF
+   * (`windowBridge.showPassageInViewer`).
+   */
   onOpenStrip: (strip: Note) => void;
   /**
    * Show the note a `[note:<id>]` reference inside another note points at.
@@ -56,6 +64,16 @@ export type DocumentNotesPanelProps = {
   revealId?: number | null;
   onRevealHandled?: () => void;
   /**
+   * The strip the place the reader has stepped to names, waiting to be pointed at.
+   *
+   * Its card gets the mark a badge's click leaves — the ring, the wobble — and the list
+   * is left where the step has just put it (`StripMark`). A request whose id is `null`
+   * means the place names no strip, and the mark is dropped. The popped-out column
+   * never receives one: the history belongs to the window the page is in.
+   */
+  mark?: StripMark | null;
+  onMarkHandled?: () => void;
+  /**
    * This panel belongs to a window opened beside another ("Open PDF in new
    * window", or a note opened the same way). Resolving the document here must
    * not become the document the app restores.
@@ -67,6 +85,14 @@ export type DocumentNotesPanelProps = {
   onDetach?: () => void;
   /** Shows a dock button in the header (detached window only). */
   onDock?: () => void;
+  /**
+   * The list's scroller, handed up to the viewer that keeps the column's place.
+   *
+   * Only the docked column passes it: the place belongs to the window the page is
+   * in, which is where the scroll history lives. A popped-out column is another
+   * window, and its scroll is not part of a place in this one.
+   */
+  registerListScroller?: (node: HTMLDivElement | null) => void;
 };
 
 export function DocumentNotesPanel({
@@ -85,10 +111,13 @@ export function DocumentNotesPanel({
   onPendingEditHandled,
   revealId = null,
   onRevealHandled,
+  mark = null,
+  onMarkHandled,
   inNewWindow = false,
   detached = false,
   onDetach,
   onDock,
+  registerListScroller,
 }: DocumentNotesPanelProps) {
   const {
     data: document,
@@ -182,6 +211,9 @@ export function DocumentNotesPanel({
           onPendingEditHandled={onPendingEditHandled}
           revealId={revealId}
           onRevealHandled={onRevealHandled}
+          mark={mark}
+          onMarkHandled={onMarkHandled}
+          registerListScroller={registerListScroller}
         />
       )}
     </aside>

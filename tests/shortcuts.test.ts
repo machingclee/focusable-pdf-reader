@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { panelShortcut, scrollHistoryShortcut, type ShortcutKey } from "../src/shortcuts";
+import {
+  panelShortcut,
+  pressSurface,
+  scrollHistoryShortcut,
+  surfaceKeepsScrollHistory,
+  type ShortcutKey,
+} from "../src/shortcuts";
 
 const key = (over: Partial<ShortcutKey> & { code: string }): ShortcutKey => ({
   metaKey: false,
@@ -58,5 +64,57 @@ describe("panelShortcut", () => {
   test("matches the physical key, so Option's remapped letter does not matter", () => {
     // ⌥B reports "∫" as `key`; the match is on `code`, so the chord still works.
     expect(panelShortcut({ ...key({ code: "KeyB", metaKey: true, altKey: true }) })).toBe("notes-panel");
+  });
+});
+
+/**
+ * A press's target, standing in for the container it started in.
+ *
+ * `closest` is all `pressSurface` asks of an element, so the fake answers it with
+ * the one selector list it is given: the containers the viewer knows by class.
+ */
+function targetIn(...containers: string[]): Element {
+  return {
+    closest: (selector: string) => {
+      const hit = selector
+        .split(",")
+        .map((part) => part.trim())
+        .some((part) => containers.includes(part));
+      return hit ? ({} as Element) : null;
+    },
+  } as unknown as Element;
+}
+
+describe("pressSurface", () => {
+  test("the paper, and anything outside the columns, is the page", () => {
+    expect(pressSurface(null)).toBe("page");
+    expect(pressSurface(targetIn())).toBe("page");
+    expect(pressSurface(targetIn(".page"))).toBe("page");
+  });
+
+  test("the docked column and the Dashboard's pane are the notes surfaces", () => {
+    expect(pressSurface(targetIn(".doc-notes"))).toBe("notes");
+    expect(pressSurface(targetIn(".notes"))).toBe("notes");
+  });
+
+  test("the markdown popup and the event log are their own surfaces", () => {
+    expect(pressSurface(targetIn(".note-backdrop"))).toBe("dialog");
+    expect(pressSurface(targetIn(".event-log-panel"))).toBe("log");
+  });
+
+  test("a press inside the modal popup is the popup's, even in a column", () => {
+    expect(pressSurface(targetIn(".doc-notes", ".note-backdrop"))).toBe("dialog");
+  });
+});
+
+describe("surfaceKeepsScrollHistory", () => {
+  test("the page and the notes column do not keep ⌥← / ⌥→", () => {
+    expect(surfaceKeepsScrollHistory("page")).toBe(false);
+    expect(surfaceKeepsScrollHistory("notes")).toBe(false);
+  });
+
+  test("the modal popup and the event log do", () => {
+    expect(surfaceKeepsScrollHistory("dialog")).toBe(true);
+    expect(surfaceKeepsScrollHistory("log")).toBe(true);
   });
 });
