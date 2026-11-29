@@ -1622,21 +1622,39 @@ export function ViewerWindow() {
   const captureZoomAnchor = useCallback((clientX: number, clientY: number): ZoomAnchor | null => {
     const scroller = scrollerRef.current;
     if (!scroller) return null;
-    const pages = Array.from(scroller.querySelectorAll<HTMLElement>("[data-page]"));
-    if (pages.length === 0) return null;
 
-    let best = pages[0];
-    let bestDist = Infinity;
-    for (const node of pages) {
-      const rect = node.getBoundingClientRect();
-      const nearestX = clamp(clientX, rect.left, rect.right);
-      const nearestY = clamp(clientY, rect.top, rect.bottom);
-      const dist = Math.hypot(clientX - nearestX, clientY - nearestY);
-      if (dist < bestDist) {
-        best = node;
-        bestDist = dist;
+    /* The page under the pointer first, by hit test.
+     *
+     * This runs once per wheel burst, and a mouse turns one notch into a burst of
+     * its own — so it is asked once per notch, not once per gesture. Walking the
+     * document's pages to find the one already under the pointer meant reading a
+     * rect per page per notch, which a long document feels as a stutter while a
+     * trackpad pinch (one burst for hundreds of events) never notices. The hit test
+     * is the browser's own answer to the same question and costs nothing per page.
+     */
+    const hit = document.elementFromPoint(clientX, clientY);
+    let best: HTMLElement | null =
+      hit instanceof Element ? hit.closest<HTMLElement>("[data-page]") : null;
+
+    if (!best) {
+      // Nothing under the pointer — it is in the margin beside the pages. Then the
+      // nearest one is wanted, and that is a walk of the document.
+      const pages = Array.from(scroller.querySelectorAll<HTMLElement>("[data-page]"));
+      if (pages.length === 0) return null;
+      let bestDist = Infinity;
+      for (const node of pages) {
+        const rect = node.getBoundingClientRect();
+        const nearestX = clamp(clientX, rect.left, rect.right);
+        const nearestY = clamp(clientY, rect.top, rect.bottom);
+        const dist = Math.hypot(clientX - nearestX, clientY - nearestY);
+        if (dist < bestDist) {
+          best = node;
+          bestDist = dist;
+        }
       }
+      if (!best) return null;
     }
+
     const rect = best.getBoundingClientRect();
     return {
       clientX,
@@ -4025,9 +4043,6 @@ export function ViewerWindow() {
                 }
                 annotations={{
                   draft: annotationDraft,
-                  // The page's own zoom, which is what a new pin's writing is sized
-                  // by: it is stored in points and drawn at these pixels.
-                  zoom,
                   saving: annotationSaving,
                   error: annotationError,
                   onSaveDraft: (text) => void saveAnnotationDraft(text),
