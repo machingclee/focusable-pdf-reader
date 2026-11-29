@@ -4,7 +4,7 @@ import {
   REMARK_MARKER_SIZE,
   remarkMarkerLeft,
   remarkMarkerVertical,
-  remarkedStrips,
+  badgedStrips,
 } from "../src/stripRemark";
 import type { Note } from "../src/types/dto";
 
@@ -29,36 +29,38 @@ const saved = (over: Partial<Note> = {}): Note => ({
   ...over,
 });
 
-describe("remarkedStrips", () => {
-  test("only strips with a note get a badge", () => {
+describe("badgedStrips", () => {
+  test("every saved strip gets a badge, written about or not", () => {
     const noted = saved({ id: 1, remark: "**Check** this claim." });
     const blank = saved({ id: 2, remark: "" });
     const spaces = saved({ id: 3, remark: "  \n\t " });
-    expect(remarkedStrips([noted, blank, spaces])).toEqual([noted]);
+    // The blank ones keep their badge: saving the passage was the act, and the
+    // badge is how the reader can see on the page that they did it (`RemarkLayer`
+    // draws those hollow).
+    expect(badgedStrips([noted, blank, spaces]).map((strip) => strip.id)).toEqual([1, 2, 3]);
   });
 
-  test("no notes, no badges", () => {
-    expect(remarkedStrips([])).toEqual([]);
-    expect(remarkedStrips([saved(), saved({ id: 2 })])).toEqual([]);
+  test("no saved strips, no badges", () => {
+    expect(badgedStrips([])).toEqual([]);
   });
 
   test("drawn in page order, then down the page", () => {
-    const third = saved({ id: 3, page_number: 2, top: 40, remark: "c" });
-    const late = saved({ id: 2, page_number: 1, top: 500, remark: "b" });
-    const early = saved({ id: 1, page_number: 1, top: 90, remark: "a" });
-    expect(remarkedStrips([third, late, early]).map((strip) => strip.id)).toEqual([1, 2, 3]);
+    const third = saved({ id: 3, page_number: 2, top: 40 });
+    const late = saved({ id: 2, page_number: 1, top: 500 });
+    const early = saved({ id: 1, page_number: 1, top: 90 });
+    expect(badgedStrips([third, late, early]).map((strip) => strip.id)).toEqual([1, 2, 3]);
   });
 
   test("two strips at the same place keep a stable order", () => {
-    const second = saved({ id: 9, top: 100, remark: "b" });
-    const first = saved({ id: 4, top: 100, remark: "a" });
-    expect(remarkedStrips([second, first]).map((strip) => strip.id)).toEqual([4, 9]);
-    expect(remarkedStrips([second, first]).map((strip) => strip.id)).toEqual([4, 9]);
+    const second = saved({ id: 9, top: 100 });
+    const first = saved({ id: 4, top: 100 });
+    expect(badgedStrips([second, first]).map((strip) => strip.id)).toEqual([4, 9]);
+    expect(badgedStrips([second, first]).map((strip) => strip.id)).toEqual([4, 9]);
   });
 
   test("the caller's rows are left alone", () => {
     const rows = [saved({ id: 2, page_number: 3, remark: "x" }), saved({ id: 1, remark: "y" })];
-    const ordered = remarkedStrips(rows);
+    const ordered = badgedStrips(rows);
     expect(rows.map((strip) => strip.id)).toEqual([2, 1]);
     expect(ordered).not.toBe(rows);
   });

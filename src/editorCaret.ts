@@ -1,0 +1,59 @@
+/**
+ * Whose the caret is, when one field stands in for another.
+ *
+ * Two of the app's fields are **put away rather than closed**. The notes column's card
+ * editor is one node for the whole list: a double-click moves it out of a park
+ * 10 000px off-screen into the card being edited, and cancelling moves it back
+ * (`StripList`'s `EditorSlot`). It is never unmounted, and its Monaco pane is never
+ * destroyed. A pin's inline editor, at the other end, is created by the press that
+ * asks for it (`AnnotationInlineEditor`).
+ *
+ * A node that is moved keeps the caret. That is the whole of the bug this module
+ * exists for: a text field can be off-screen, `pointer-events: none`, inside an
+ * `inert` park, and still be `document.activeElement`, which is what makes it the
+ * field the keyboard goes to. The next field that opens — a pin's sheet on the page —
+ * then paints itself, gets the caret taken back by nothing, and swallows nothing the
+ * reader types, because every letter is landing in a box they cannot see. From the
+ * reader's side that reads as "the editor does not take typing", which is exactly how
+ * the same failure in the card editor used to read (see `EditorSlot`).
+ *
+ * So the two answers here are mirrors of each other: a field that is put away gives
+ * the caret up, and a field that opens takes it. Both are decided against the
+ * *document's* caret rather than against a piece of state, because the browser is the
+ * only thing that knows where the caret went — a field can lose it to a park, to a
+ * `<textarea>` that was still standing in for a Monaco chunk, or to nothing at all.
+ */
+
+/** A subtree that can own the caret: a card's editor node, or a pin's box. */
+export type CaretOwner = { contains(node: Node | null): boolean };
+
+/**
+ * Is the document's caret inside `owner`?
+ *
+ * `active` is `document.activeElement`, which is `null` (a window that has never been
+ * focused) or `<body>` (nothing focused) more often than it looks: both mean "not this
+ * field's", and both are what a reader meets as a field that will not take typing.
+ */
+export function caretInside(owner: CaretOwner | null | undefined, active: unknown): boolean {
+  if (!owner || !active) return false;
+  // Only a node can be inside another one; `document.activeElement` has also been
+  // null and, in an SVG document, something that is not an element at all.
+  if (typeof (active as Node).nodeType !== "number") return false;
+  return owner.contains(active as Node);
+}
+
+/**
+ * Give the caret up, if it is `owner`'s — the field inside is being put away.
+ *
+ * `blur()` on the focused element rather than on a pane we remember: the node holds
+ * either Monaco's own input or the `<textarea>` that stands in for it while its chunk
+ * loads, and the browser's caret is what has to move. Monaco sees the same `blur` and
+ * clears its own focus state with it, which is what stops an IME composition started
+ * in the parked field from going on holding the keyboard.
+ */
+export function releaseCaret(owner: CaretOwner | null | undefined): void {
+  if (typeof document === "undefined") return;
+  const active = document.activeElement;
+  if (!caretInside(owner, active)) return;
+  if (active instanceof HTMLElement) active.blur();
+}

@@ -153,11 +153,8 @@ describe("EmptyDocument", () => {
 });
 
 describe("RemarkLayer", () => {
-  test("one badge per remarked strip, on its page", () => {
-    const strips = [
-      { id: 7, page_number: 3, remark: "A passage worth keeping" },
-    ] as unknown as Note[];
-    const html = renderToStaticMarkup(
+  const render = (strips: Note[]) =>
+    renderToStaticMarkup(
       <RemarkLayer
         strips={strips}
         registerNode={() => { }}
@@ -165,9 +162,27 @@ describe("RemarkLayer", () => {
         onRemarkDoubleClick={() => { }}
       />,
     );
+
+  test("one badge per saved strip, on its page", () => {
+    const strips = [
+      { id: 7, page_number: 3, remark: "A passage worth keeping" },
+    ] as unknown as Note[];
+    const html = render(strips);
     expect(html).toContain('class="remark-layer"');
     expect(html).toContain("Page 3 — A passage worth keeping");
     expect(html).toContain('class="remark-marker"');
+  });
+
+  test("a saved strip with no note still wears an icon and a line, drawn hollow", () => {
+    // Saving is the act the badge answers to; the note can be left unwritten.
+    const html = render([{ id: 8, page_number: 2, remark: "" }] as unknown as Note[]);
+    expect(html).toContain('class="remark-marker is-blank"');
+    expect(html).toContain("Page 2 — saved, no note written yet");
+  });
+
+  test("a note of only whitespace is drawn hollow too", () => {
+    const html = render([{ id: 9, page_number: 4, remark: "  \n\t " }] as unknown as Note[]);
+    expect(html).toContain('class="remark-marker is-blank"');
   });
 });
 

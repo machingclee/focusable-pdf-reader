@@ -46,6 +46,14 @@ export type TransientZoomDeps = {
   panRef: RefObject<PanPoint>;
   /** The zoom the store is on, read without waiting for a render. */
   zoomRef: RefObject<number>;
+  /**
+   * The scale the pages are being drawn at, for whatever is laid out *beside* them.
+   *
+   * The band and the note badges are placed from the pages' boxes in stage
+   * coordinates, and a gesture does not re-lay those boxes out — so they have to be
+   * told, frame by frame, how much bigger the page under them is being drawn.
+   */
+  onScale?: (scale: number) => void;
 };
 
 export type TransientZoom = {
@@ -86,6 +94,7 @@ export function createTransientZoom({
   scrollerRef,
   panRef,
   zoomRef,
+  onScale,
 }: TransientZoomDeps): TransientZoom {
   let live: Live | null = null;
 
@@ -109,6 +118,10 @@ export function createTransientZoom({
     current.element.style.removeProperty("transform");
     current.element.style.removeProperty("transform-origin");
     current.element.style.removeProperty("will-change");
+    // Whatever was drawn beside the pages goes back to the laid-out zoom. The commit
+    // that follows lays it out again anyway; this is for the gesture that ends
+    // without one — interrupted by a key, or by another document opening.
+    onScale?.(1);
   };
 
   const begin = (focus: ZoomPoint): boolean => {
@@ -152,7 +165,9 @@ export function createTransientZoom({
     // again, and the reader's first pull away from the end would do nothing.
     current.wanted = zoomWithin(wanted, MIN_ZOOM, MAX_ZOOM);
     current.focus = focus;
-    write(current.element, current.frame, focus, current.wanted / current.base);
+    const scale = current.wanted / current.base;
+    write(current.element, current.frame, focus, scale);
+    onScale?.(scale);
   };
 
   const end = (): { zoom: number; focus: ZoomPoint } | null => {

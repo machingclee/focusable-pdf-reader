@@ -185,10 +185,12 @@ export function installMonaco(): typeof monaco {
       // The light base, like the card's: the page the writing stands on is white.
       base: "vs",
       inherit: true,
-      // The plain text is the annotation's own ink, so the editor reads as the words
-      // it replaced rather than as source code pasted onto the paper.
+      // The plain text is the annotation's own ink — the pin's blue, which is the ink
+      // of the writing on every other surface — so the editor reads as the words it
+      // replaced rather than as source code pasted onto the paper. The colour cannot be
+      // read from CSS here (`--annotation-ink` in App.css); a theme takes strings.
       rules: [
-        { token: "", foreground: "16224a" },
+        { token: "", foreground: "2f6fed" },
         { token: "comment", foreground: "3f5a4c", fontStyle: "italic" },
         { token: "emphasis", fontStyle: "italic" },
         { token: "strong", fontStyle: "bold" },

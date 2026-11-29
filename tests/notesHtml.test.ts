@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { buildNotesHtml, escapeHtml, renderNoteMarkdown } from "../src/notesHtml";
+import { ANNOTATION_INK } from "../src/annotation";
 import type { Note, NoteFolderWithNotes } from "../src/types/dto";
 
 /** A strip with only the fields the export reads filled in. */
@@ -523,6 +524,15 @@ describe("buildNotesHtml", () => {
     expect(html).toContain("--note: #d2e4d7");
     expect(html).toContain("--note-ink: #16241d");
     expect(html).toMatch(/\.strip-text\s*\{[^}]*background:\s*var\(--note\)/);
+  });
+
+  test("paints a pin's writing in the pin's own ink", () => {
+    const html = buildNotesHtml({ ...plain, folders: [], unfiled: [] });
+    // The sheet is opened outside the app, so it carries the colour itself instead of
+    // reading `--annotation-ink` from App.css: check the copy against the constant the
+    // canvas paints with, or a writing would slowly drift away from its mark.
+    expect(html).toContain(`--annotation-ink: ${ANNOTATION_INK}`);
+    expect(html).toMatch(/\.strip-writings\s*\{[^}]*color:\s*var\(--annotation-ink\)/);
   });
 
   test("carries its own stylesheet and print rules, so it opens anywhere", () => {

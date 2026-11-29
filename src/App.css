@@ -86,6 +86,17 @@
      button and field in the Dashboard. One number, because these get retuned
      together. Panels, cards, list rows and tag chips keep their own radii. */
   --control-radius: 4px;
+  /* The annotation pin's ink, which is also the ink of the writing beside it: a pin
+     and its words are one mark, and a dot in this blue over a navy paragraph read as
+     a mark with a caption that happened to land next to it. It lives here because
+     three surfaces draw that writing — the page, the notes column's preview and the
+     exported sheet — and only the first two are in this stylesheet. The others carry
+     the same value by hand: `ANNOTATION_INK` in `src/annotation.ts` paints the
+     canvas, and `notesHtml.ts` opens outside the app, so it cannot read a variable. */
+  --annotation-ink: #2f6fed;
+  /* The writing's quieter ink — an `h6`, a quote. Still the pin's colour, taken back
+     so the hierarchy inside a writing survives on paper that is not a card. */
+  --annotation-ink-muted: rgba(47, 111, 237, 0.72);
   font-family: system-ui, sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -311,10 +322,18 @@ html[data-os="windows"] .notes-window-titlebar {
   flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
-  /* No vertical padding and no minimum height: the row is exactly as tall as
-     its clusters, so their borders sit flush against the row's edges instead of
-     floating in empty background. */
-  min-height: 0;
+  /* One row height for both tabs, rather than whatever this row's controls add
+     up to.
+   *
+   * The two views swap one chrome row for the other — the PDF's controls for the
+   * Dashboard's backend tools — so the panes must not step as the tab changes. A
+   * height taken from the row's own contents cannot promise that: the Dashboard's
+   * row holds two pills, and a packaged build's holds none. So it is written down
+   * once, as the PDF row's own height, and every row comes up to it — the zoom
+   * stepper's 26px box, the 3px this row gives every button above and below it,
+   * and the row's 1px bottom border. The PDF row is therefore unchanged, and the
+   * controls centre themselves in whatever height the row ends up with. */
+  min-height: 33px;
   padding: 0 8px;
   font-size: 13px;
   white-space: nowrap;
@@ -342,34 +361,14 @@ html[data-os="windows"] .notes-window-titlebar {
 }
 
 /* The row has no vertical padding, so without this the buttons would touch its
-   top and bottom edges. A small block margin gives them the breathing room, and
-   the row height simply follows the tallest button.
+   top and bottom edges. A small block margin gives them the breathing room — and
+   is what a button adds to the row's height, since the row keeps a height of its
+   own (see `.toolbar`).
    `margin-block`, not `margin: 3px 0` — the shorthand would reset the horizontal
    margin too and silently cancel the `margin-left: auto` that pins the notes
    toggle to the right edge. */
 .toolbar button {
   margin-block: 3px;
-}
-
-/* A pill's box with nothing in it, for the row that has no controls to give it
-   a height.
-   The Dashboard's row holds only the backend's tools (the flow diagram, the
-   event log), and a packaged build hides those; the row stays regardless,
-   because the two views swap one chrome row for the other and the panes must
-   not drop by a row on the way. So the strut stands in for a button: the same
-   block metrics as `button.ghost` (3px padding, 1px border) and the same 3px
-   margin the rule above gives the row's buttons, with a zero-width space for
-   the line box — the height is a pill's on whatever font the platform runs,
-   rather than a number this file would have to keep in step with it. `width: 0`
-   because it holds the row up, it does not take any of it. */
-.toolbar-slot {
-  display: block;
-  flex: 0 0 auto;
-  width: 0;
-  margin-block: 3px;
-  padding-block: 3px;
-  border-block: 1px solid transparent;
-  line-height: normal;
 }
 
 /* Groups are separated by space only: no rounded box, no panel background. The
@@ -1534,9 +1533,10 @@ button:disabled {
 }
 
 /* ─── Remark badges ───────────────────────────────────────────────────────
-   One badge per saved strip that has a remark, on that strip's top edge at the
-   left of its page. It marks the passage the note is about, so it is there
-   whether focus mode is on or off.
+   One badge per saved strip, on that strip's top edge at the left of its page —
+   whether or not a note was written, because saving the passage is what earns the
+   badge. It marks the passage the note is about, so it is there whether focus mode
+   is on or off. A strip whose note is still blank wears the hollow form below.
 
    The badges live in a layer of their own, above the veil and the band, rather
    than inside the page: in focus mode the band covers the strip the badge sits
@@ -1656,6 +1656,34 @@ button:disabled {
   );
 }
 
+/* The badge of a passage that was saved but not written about yet: the same icon
+   and the same line, drawn hollow. It has to say "you have noted this" as plainly
+   as a full badge does — a reader checks the page to be sure they saved — while
+   still telling them there is nothing to read there, which is why it is an outline
+   and a dashed line rather than a dimmer copy of the solid one. */
+.remark-marker.is-blank .remark-marker-face {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--remark-ink) 62%, transparent);
+  /* The paper shows through: an empty slot waiting for the note, not a sticker. */
+  background: color-mix(in srgb, var(--remark) 34%, transparent);
+  color: var(--remark-ink);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 1px 2px rgba(24, 18, 6, 0.32);
+}
+
+/* Dashed, so the line reads as the extent of a saved passage rather than as a
+   mark that was made down it. Same place and length: the two forms still sit on
+   one vocabulary of geometry. */
+.remark-marker.is-blank::after {
+  opacity: 0.55;
+  background: repeating-linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--remark-stem) 72%, var(--remark-ink)) 0 6px,
+    transparent 6px 10px
+  );
+}
+
 /* Its place comes from the app: the badge's *top* edge sits on the strip's top
    edge, so it hangs into the passage from the line and the strip's own border
    never runs through its middle. */
@@ -1687,6 +1715,16 @@ button:disabled {
 
 .remark-marker:active .remark-marker-face {
   transform: scale(0.95);
+}
+
+/* A blank badge keeps its hollow face under the pointer: the hover is what makes
+   the target answer, not an invitation to read a note that is not there. */
+.remark-marker.is-blank:hover .remark-marker-face {
+  background: color-mix(in srgb, var(--remark) 58%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    0 2px 3px rgba(24, 18, 6, 0.28),
+    0 9px 20px -5px rgba(24, 18, 6, 0.38);
 }
 
 .remark-marker:focus-visible .remark-marker-face {
@@ -2323,7 +2361,9 @@ button:disabled {
 }
 
 /* The PDF view is kept mounted and hidden rather than unmounted: the rendered
-   page canvases and the scroll position are worth more than the saved paint. */
+   page canvases and the scroll position are worth more than the saved paint. The
+   Dashboard keeps its place the same way once it has been opened (see
+   `.dashboard.is-hidden`), so a tab switch costs neither tab anything. */
 /* The row under the chrome: the tab that is on screen, and the event log docked
    beside it. The two share the window's width, so the log takes its room from the
    page or from the Dashboard's two panes depending on which one is showing. */
@@ -2345,8 +2385,10 @@ button:disabled {
   min-height: 0;
 }
 
-/* Hidden, the tab is out of the row rather than drawn: the Dashboard the app
-   renders beside it takes the whole width, and the log stays where it was. */
+/* Hidden, the tab is out of the row rather than drawn: the tab beside it takes
+   the whole width, and the log stays where it was. The same class is what the
+   PDF view's own effect reads to take the caret out of the tab that just left
+   (see `ViewerWindow`), so a hidden field cannot keep the keyboard. */
 .pdf-view.is-hidden {
   display: none;
 }
@@ -2362,6 +2404,15 @@ button:disabled {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+}
+
+/* Kept mounted once it has been opened, the way the PDF view is kept from the
+   start: its selected document, its folded folders, its filter, its split and
+   the place each list is scrolled to are the reader's, and a tab switch is not a
+   reason to lose them. Out of the row while hidden, so the PDF view beside it
+   takes the whole width and the event log stays where it was. */
+.dashboard.is-hidden {
+  display: none;
 }
 
 /* The whole tab is the notes pane, so it takes the same near-black as the docked
@@ -3931,8 +3982,11 @@ body.is-dragging-folder * {
   transition: opacity 140ms ease;
 }
 
-/* Pointed at, the band swells a little — the preview leans towards the reader in
-   the same breath as the dim, so the pair reads as one answer to the pointer.
+/* Pointed at, the band swells a little: the preview leans towards the reader, and
+   that is its whole answer to the pointer. It is not dimmed as well — the page is
+   the thing being read at a glance, so it stays the page's own white and the
+   growth alone says it is live (the `cursor: pointer` of `.notes-shot-hit` says
+   the rest).
    `overflow: hidden` on `.notes-shot` is what crops the growth, and a transform is
    the only thing that may move here: it does not disturb the card's height, so the
    list under the pointer does not reflow while it is being read. */
@@ -3941,11 +3995,22 @@ body.is-dragging-folder * {
   transform: scale(1.05);
 }
 
-/* Before the band is painted the canvas is still an empty 300 × 150 element, and
-   `width: 100%` alone would make the card twice as tall as its column — every
-   card in the list would then shrink when its snapshot landed. Holding it at the
-   preview's own floor keeps the row height honest until `is-ready` takes over. */
-.notes-shot:not(.is-ready) canvas {
+/* A painted canvas brings its own shape: `width: 100%` and the canvas' ratio make
+   the card as tall as its band, so the row has the height it will keep.
+
+   It keeps that height *before* the picture lands, too: `previewAspectRatio` puts
+   the same ratio on the element inline, from the band's stored points, so the box
+   is already the size the paint will fill. That is what a card used to get wrong —
+   held at the floor below until `is-ready`, every card in the list grew when its
+   snapshot landed, and a flick down the list was carried somewhere other than the
+   place the reader aimed at.
+
+   The one row still held at the floor is the one that cannot vouch for its shape (a
+   hand-edited or old row, with no page width to divide): there the canvas is an
+   empty 300 × 150 element, and `width: 100%` alone would make the card twice as
+   tall as its column. 54px is the preview's own minimum, which is what a band
+   shorter than it is centred in (see `.notes-shot`). */
+.notes-shot canvas.is-unmeasured {
   height: 54px;
 }
 
@@ -3953,39 +4018,10 @@ body.is-dragging-folder * {
   opacity: 1;
 }
 
-/* Pointing at the preview dims its page.
-   The dim is a layer of its own rather than a change to the canvas: the canvas'
-   opacity is already spoken for, it is the arrival of pdf.js' paint (`is-ready`),
-   and one property cannot be both that and a hover state. Being a layer also lets
-   the veil cover everything the preview shows — the band, the white margin above a
-   short one, and the `p.<page>` placeholder of a document that moved — because all
-   three are paper, and half a dimmed page would read as a painted rectangle.
-   It answers the *preview's* own hover, not the card's: the preview is the open
-   target, and the note under it is the drag surface, so dimming from the note said
-   "this card is pressed" while nothing under the pointer would open anything. The
-   same button's focus ring keeps the cue for a reader who is not using a pointer,
-   and editing is unchanged — the preview is still the strip the editor is writing
-   about, and it dims whenever the pointer is actually on it (the band swells with
-   it: see `.notes-shot:hover canvas`).
-   `pointer-events: none` because this is paint, not a target: the press has to
-   reach the button underneath, which is where the pointer cursor comes from. */
-.notes-shot::after {
-  content: "";
-  position: absolute;
-  z-index: 1;
-  inset: 0;
-  /* Warm as well as dark, so the dimmed page looks shaded rather than tinted blue
-     — the badge's own ink, at the alpha of a hand's shadow on paper. */
-  background: rgba(24, 18, 6, 0.17);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 140ms ease;
-}
-
-.notes-shot:hover::after,
-.notes-shot:has(.notes-shot-hit:focus-visible)::after {
-  opacity: 1;
-}
+/* A preview is never dimmed — not on hover, not on focus. The page is the picture,
+   and a veil over it read as the whole card being pressed when only the band was
+   live. The swell above is the hover; the focus ring of `.notes-shot-hit` is the
+   keyboard's. */
 
 /* A document that moved has no page to render; the page number still says
    where the strip was. */
@@ -4021,20 +4057,23 @@ body.is-dragging-folder * {
 }
 
 /* One card, at the annotation's own corner and width, in the annotation's own type —
-   the scale is the preview's, passed inline. */
+   the scale is the preview's, passed inline. Its ink is the pin's: the writing is the
+   mark's words, so the two are one colour, exactly as they are on the page. */
 .notes-shot-annotation {
   position: absolute;
-  color: #16224a;
+  color: var(--annotation-ink);
   text-align: left;
   overflow-wrap: anywhere;
 }
 
 /* The same reset the page gives a pin's markdown: it is the paper's words, so the
-   card's column margins are not wanted here either. */
+   card's column margins are not wanted here either — nor the card's green for the
+   quieter inks a quote or an `h6` takes. */
 .notes-shot-annotation .notes-card-markdown {
   margin: 0;
   padding: 0;
   background: transparent;
+  --notes-card-ink-muted: var(--annotation-ink-muted);
 }
 
 .notes-shot-annotation .notes-card-markdown > :first-child {
@@ -4065,8 +4104,8 @@ body.is-dragging-folder * {
 /* The pen of a strip preview's own highlights, in the upper right corner. Only
    the reading strip's `FocusStripHighlight` uses it now: a note card's preview
    paints the stored marks and carries no pen (see `StripThumbnail`). It stays
-   above the veil (the shot's ::after, at z-index 1) so the corner is clickable
-   on a dimmed page. */
+   above the page and the shot's open control (`.notes-shot-hit`, at z-index 1) so
+   the corner is its own target rather than a press on the strip. */
 .notes-pen {
   position: absolute;
   z-index: 3;
@@ -4607,12 +4646,8 @@ body.is-resizing-note * {
   background: #ffffff;
 }
 
-/* Nothing here is a button: the swell and the dim are how a card says "this
-   opens the strip", and a reference opens nothing. */
-.note-ref .notes-shot::after {
-  display: none;
-}
-
+/* Nothing here is a button: the swell is how a card says "this opens the strip",
+   and a reference opens nothing. */
 .note-ref .notes-shot:hover .notes-shot-page {
   transform: none;
 }
@@ -5092,7 +5127,8 @@ body.is-resizing-note * {
     animation: none;
   }
 
-  /* The preview still dims when it is pointed at; it just does not swell. */
+  /* The swell is the preview's only hover cue, so a reduced-motion reader keeps
+     the pointer cursor and the focus ring; nothing moves and nothing is veiled. */
   .notes-shot:hover .notes-shot-page,
   .notes-shot:has(.notes-shot-hit:focus-visible) .notes-shot-page {
     transform: none;
@@ -6333,7 +6369,7 @@ body.is-resizing-note * {
   min-width: 6px;
   min-height: 6px;
   border-radius: 50%;
-  background: #2f6fed;
+  background: var(--annotation-ink);
   box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85);
 }
 
@@ -6346,7 +6382,8 @@ body.is-resizing-note * {
    and a panel around those words would hide the page they were written about. The
    width is the row's own (`--ann-card-w`), the corner is the layout's, and the
    height is whatever the markdown comes to. It takes the pointer, because what it
-   holds is interactive: a link, a picture's edge, a nested note. */
+   holds is interactive: a link, a picture's edge, a nested note. And its ink is the
+   pin's (`--annotation-ink`): the words are the mark, not a caption under it. */
 .page-annotation-content {
   position: absolute;
   left: calc(var(--ann-card-left) * var(--zoom) * 1px);
@@ -6356,7 +6393,7 @@ body.is-resizing-note * {
      (and the note's) come from the same two numbers the preview paints. */
   font-size: calc(var(--ann-font) * var(--zoom) * 1px);
   line-height: calc(var(--ann-line) * var(--zoom) * 1px);
-  color: #16224a;
+  color: var(--annotation-ink);
   text-align: left;
   overflow-wrap: anywhere;
   pointer-events: auto;
@@ -6381,11 +6418,14 @@ body.is-resizing-note * {
 }
 
 /* The note card's markdown box is a column with its own margins; inside an
-   annotation it is the page's words, so the first and last line sit flush. */
+   annotation it is the page's words, so the first and last line sit flush — and the
+   quieter inks it keeps for a quote and an `h6` are the pin's blue as well, taken
+   back, rather than the card's green. */
 .page-annotation-content .notes-card-markdown {
   margin: 0;
   padding: 0;
   background: transparent;
+  --notes-card-ink-muted: var(--annotation-ink-muted);
 }
 
 .page-annotation-content .notes-card-markdown > :first-child {
@@ -6430,7 +6470,10 @@ body.is-resizing-note * {
      size the pane, which is why the type has to be the page's and not a fixed px. */
   font-size: calc(var(--ann-font) * var(--zoom) * 1px);
   line-height: calc(var(--ann-line) * var(--zoom) * 1px);
-  color: #16224a;
+  /* The writing's own ink, so opening the field does not recolour the words being
+     edited: the sheet and the ring say which words are live, and the type is the
+     type that was read. */
+  color: var(--annotation-ink);
   pointer-events: auto;
   border-radius: calc(3 * var(--zoom) * 1px);
   /* The page is white paper, and so is this: a tinted or dark sheet would be a panel

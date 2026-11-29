@@ -1,11 +1,18 @@
 /**
  * One strip's thumbnail in the Notes list.
  *
- * Owns three things the list itself should not know about: the lazy trigger (a
- * row that never scrolls into view must not read a PDF), the render lifecycle
- * (cancel on unmount, so flicking through documents cannot pile up renders), and
- * the failure case — a document whose file has moved gets the page-number
- * placeholder instead of a broken image.
+ * Owns three things the list itself should not know about: when the picture is
+ * asked for, the render lifecycle (cancel on unmount, so flicking through documents
+ * cannot pile up renders), and the failure case — a document whose file has moved
+ * gets the page-number placeholder instead of a broken image.
+ *
+ * The trigger has two modes. Eagerly — what a note card does — the picture is
+ * painted as soon as the card is mounted, so scrolling the list finds pictures
+ * instead of blank boxes that fill in one by one as rows are reached. The paint
+ * goes through pdf.js' two-at-a-time queue, which is what keeps a long list from
+ * blocking the frame; a card the reader scrolls to before its turn comes jumps the
+ * queue (`renderStripBand`'s `urgent`). Lazily — the default, for a preview drawn
+ * on its own — the picture waits until the row is near the window.
  *
  * It also paints the strip's saved marks over the page: the yellow strokes, and
  * the annotations pinned to that page. Both are stored in PDF points, so the same
@@ -23,7 +30,8 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getPreviewDocument, renderStripBand, type BandRender } from "../notesPreview";
-import { previewWidthCapPx } from "../stripPreview";
+import { previewAspectRatio, previewWidthCapPx } from "../stripPreview";
+import { PREVIEW_PRELOAD_PX, previewInReach, whenScrollingRests } from "../previewVisibility";
 import {
   annotationFontPt,
   annotationLinePt,
@@ -141,6 +149,7 @@ export function StripThumbnail({
   highlights = "[]",
   annotations = "[]",
   title,
+  eager = false,
   onOpen,
 }: {
   path: string;
@@ -152,6 +161,17 @@ export function StripThumbnail({
    * handed over with the strip; a preview without them paints the page alone.
    */
   annotations?: string;
+  /**
+   * Paint as soon as there is a box to paint into, rather than waiting until the
+   * preview is scrolled near the window.
+   *
+   * A note card sets it: the list is a column of cards read top to bottom, and a
+   * card that is only painted when reached arrives as a white box that fills in
+   * while the reader is looking at it. Lazily is for a preview that stands alone —
+   * a hovered page, a note's own band in the editor — where there is nothing to
+   * scroll through and the paint is the only thing on screen anyway.
+   */
+  eager?: boolean;
   /** What the open control announces. */
   title?: string;
   /** Click the page to open the strip. */
@@ -169,6 +189,16 @@ export function StripThumbnail({
   const cleanPageRef = useRef<HTMLCanvasElement | null>(null);
   const [status, setStatus] = useState<"pending" | "ready" | "failed">("pending");
   const widthCap = previewWidthCapPx(band);
+  /**
+   * The box this preview keeps before its picture lands.
+   *
+   * The band's own shape, so the card is already as tall as it will be. Laid out
+   * only once the paint is done, a card pushes every row under it down as its
+   * picture arrives: a flick down the list then lands somewhere other than where
+   * the reader aimed, and the rows below are still blank boxes. `null` for a row
+   * that cannot vouch for its geometry — see `previewAspectRatio`.
+   */
+  const aspectRatio = previewAspectRatio(band);
   /** The stored strokes, parsed once per write rather than on every paint. */
   const marks = useMemo(() => parseHighlights(highlights), [highlights]);
   const marksRef = useRef<StripHighlight[]>(marks);
@@ -233,6 +263,17 @@ export function StripThumbnail({
     /** Device pixels wide the canvas was last painted at; 0 until the first paint. */
     let paintedWidth = 0;
     let resizeTimer: number | undefined;
+    /** The picture is on the canvas, or known to be unavailable. Nothing more to ask. */
+    let settled = false;
+    /**
+     * How this card asks for its paint.
+     *
+     * `urgent` is read when the paint's turn comes in pdf.js' queue rather than when
+     * it is asked for, so a reader who reaches a card while its document is still
+     * opening has already moved it to the front by the time it asks for a slot.
+     * A shared object rather than an argument for exactly that reason.
+     */
+    const ask = { urgent: false };
 
     const draw = async () => {
       const width = targetWidthFor(canvas, capPx);
@@ -244,7 +285,7 @@ export function StripThumbnail({
       try {
         const pdf = await getPreviewDocument(path);
         if (cancelled || mine !== generation) return;
-        const next = renderStripBand(canvas, pdf, band, width);
+        const next = renderStripBand(canvas, pdf, band, width, ask);
         render = next;
         // pdf.js rejects with a cancellation when the render is torn down (row
         // scrolled away, panel closed, document changed, column resized mid-paint).
@@ -264,24 +305,82 @@ export function StripThumbnail({
         // Pins only: the writing stands over the page as a live card (see `cards`).
         paintAnnotationsOnPage(canvas, pinsRef.current, band, { writing: false });
         setStatus("ready");
+        settled = true;
       } catch {
         // Cancellation lands here as well; the flags tell them apart.
-        if (!cancelled && mine === generation) setStatus("failed");
+        if (!cancelled && mine === generation) {
+          setStatus("failed");
+          settled = true;
+        }
       }
     };
 
-    // Rows further down the list should not cost a render until they are near
-    // the viewport. `rootMargin` starts the work slightly early so scrolling
-    // does not reveal empty boxes.
+    let asked = false;
+    let stopWaiting = () => {};
+    /**
+     * Ask for the picture, unless it is already on its way or already on the canvas.
+     *
+     * `urgent` means the reader is on this row. Every card in the list asks at once,
+     * so without it a row scrolled to before its turn comes would arrive behind all
+     * the cards above it. The ask sets `ask.urgent`, which the paint reads when it
+     * takes its slot; a paint that is already *queued* took its place as an ordinary
+     * one, so it is given up and asked for again — unless pdf.js has begun it, in
+     * which case it is nearly here and must be left alone (`hasStarted`).
+     *
+     * A card with no box has nothing to paint into, and its corners all measure zero
+     * — which the reach check below reads as "in the window". That is the card of a
+     * hidden tab: the Dashboard stays mounted behind the PDF view (see `DashboardTab`),
+     * and asking there would put a screenful of hidden rows through pdf.js at the
+     * width floor. Nothing is claimed; both observers below ask again when the tab is
+     * shown.
+     */
+    function want(urgent = false) {
+      if (settled) {
+        // Nothing left to ask: the picture is there, and the row stops being watched.
+        observer.disconnect();
+        return;
+      }
+      if ((canvasRef.current?.parentElement?.clientWidth ?? 0) <= 0) return;
+      if (urgent) ask.urgent = true;
+      if (!asked) {
+        asked = true;
+        // Lazily, the reach checks own the only ask a card gets, so the watching can
+        // stop there. Eagerly the observer stays on: it is how a row the reader has
+        // scrolled to moves up the queue.
+        if (!eager) {
+          observer.disconnect();
+          stopWaiting();
+        }
+        void draw();
+        return;
+      }
+      if (!eager || !urgent || !render || render.hasStarted()) return;
+      void draw();
+    }
     const observer = new IntersectionObserver(
       (entries) => {
         if (!entries.some((entry) => entry.isIntersecting)) return;
-        observer.disconnect();
-        void draw();
+        want(true);
       },
-      { rootMargin: "240px" },
+      { rootMargin: `${PREVIEW_PRELOAD_PX}px` },
     );
     observer.observe(canvas);
+
+    /* The observer only speaks when a row's intersection *changes*, and a flick of
+       the wheel can carry the list past a whole row between two frames: that row
+       was never intersecting while anything was sampled, so no entry is queued for
+       it and it would stay a blank, correctly-sized box until the reader scrolled
+       it in again. Look once more each time the list comes to rest — the moment the
+       reader is actually reading it (`previewVisibility`).
+
+       Eagerly there is nothing to catch up on: the picture was asked for at mount,
+       and a row the flick went past is already in the queue, possibly at its front
+       (the observer still deals with that part). */
+    if (!eager) {
+      stopWaiting = whenScrollingRests(() => {
+        if (previewInReach(canvas)) want();
+      });
+    }
 
     // The band fills the card up to its page's width, and the card fills whatever
     // the notes column is wide. So a resized column means the canvas is being
@@ -291,7 +390,20 @@ export function StripThumbnail({
     // Ignoring small changes keeps a drag on the panel's edge from queueing a
     // render per pixel.
     const resizeObserver = new ResizeObserver(() => {
-      if (paintedWidth === 0) return; // the observer above owns the first paint
+      if (paintedWidth === 0) {
+        // No picture yet. Lazily the observer above owns the first paint; eagerly
+        // this is where a card in a column that has just been opened starts, since a
+        // hidden tab gave it no width to paint into and the ask at mount came to
+        // nothing.
+        if (eager) want();
+        return;
+      }
+      // A card with no box is not being resized: the Dashboard tab it lives in is
+      // hidden behind the PDF view (it stays mounted, see `DashboardTab`), and the
+      // floor `targetWidthFor` would answer with is not a width to lay this band
+      // out at. The observer fires again — with the real width — when the tab comes
+      // back, so nothing is missed and nothing is painted twice.
+      if ((canvas.parentElement?.clientWidth ?? 0) <= 0) return;
       const width = targetWidthFor(canvas, capPx);
       if (Math.abs(width - paintedWidth) < Math.max(48, paintedWidth * 0.15)) return;
       window.clearTimeout(resizeTimer);
@@ -299,16 +411,21 @@ export function StripThumbnail({
     });
     resizeObserver.observe(host);
 
+    // The eager ask: the card paints itself now, so the reader scrolling the list
+    // finds pictures rather than boxes that fill in as they arrive.
+    if (eager) want();
+
     return () => {
       cancelled = true;
       observer.disconnect();
+      stopWaiting();
       resizeObserver.disconnect();
       window.clearTimeout(resizeTimer);
       render?.cancel();
     };
     // The geometry is the picture. A new mark list must not repaint the page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, band.page_number, band.top, band.height, band.page_width]);
+  }, [path, band.page_number, band.top, band.height, band.page_width, eager]);
 
   /**
    * The saved marks, multiplied into the page, and the pins drawn over them.
@@ -352,6 +469,10 @@ export function StripThumbnail({
         <canvas
           ref={canvasRef}
           aria-hidden
+          // The band's own shape, held from the first frame: the picture lands in
+          // a box that already has the size it will keep.
+          style={aspectRatio === null ? undefined : { aspectRatio }}
+          className={aspectRatio === null ? "is-unmeasured" : undefined}
         />
         {/* The pins are on the page; their writings stand over it, as markdown.
             Inside this box so they swell with it, and above the canvas so the

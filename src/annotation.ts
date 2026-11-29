@@ -81,7 +81,16 @@ export const ANNOTATION_WIDTH_DEFAULT_PT = 150;
 /** The narrowest the content may be dragged, in points: below this, nothing wraps. */
 export const ANNOTATION_WIDTH_MIN_PT = 60;
 
-/** Ink of the pin and the card's edge. Deliberately not the highlight yellow. */
+/**
+ * Ink of the pin **and of the writing beside it**. Deliberately not the highlight
+ * yellow.
+ *
+ * One colour, not two: a pin and its words are one mark on the page, and a bright
+ * dot over a dark navy paragraph read as a mark with a caption that happened to
+ * land next to it. The page paints the writing with this, and so do the previews
+ * and the exported sheet (`--annotation-ink` in `App.css`, the same colour spelled
+ * out in `notesHtml.ts`, which is read outside the app).
+ */
 export const ANNOTATION_INK = "#2f6fed";
 
 /**
@@ -91,9 +100,6 @@ export const ANNOTATION_INK = "#2f6fed";
  * just beside the pin is still a right-click on it, at every zoom.
  */
 export const ANNOTATION_HIT_SLACK_PX = 6;
-
-/** Ink of the text inside the card. Darker than the pin, so it can be read. */
-export const ANNOTATION_TEXT_INK = "#16224a";
 
 /**
  * The type size a pin's writing starts at, in PDF points.
@@ -534,8 +540,9 @@ function drawCard(context: CanvasRenderingContext2D, mark: AnnotationMark, scale
   const fontPx = Math.max(4, mark.font * scale);
   const linePx = Math.max(fontPx + 1, annotationLinePt(mark.font) * scale);
   // The words and nothing else, matching the page: the content has no box of its
-  // own there, so the picture gives it no box either.
-  context.fillStyle = ANNOTATION_TEXT_INK;
+  // own there, so the picture gives it no box either — and the ink is the pin's own,
+  // because the writing is the mark's words and not a caption under it.
+  context.fillStyle = ANNOTATION_INK;
   context.font = `${Math.round(fontPx * 10) / 10}px system-ui, -apple-system, "Segoe UI", sans-serif`;
   mark.lines.forEach((line, index) => {
     const y = card.top + 1 * scale + index * linePx;

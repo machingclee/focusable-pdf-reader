@@ -591,6 +591,11 @@ const EXPORT_CSS = `    :root {
       --note: #d2e4d7;
       --note-ink: #16241d;
       --note-ink-muted: #3c5a4c;
+      /* The annotation pin's ink, copied from --annotation-ink and
+         --annotation-ink-muted in App.css for the same reason: the pin's writing
+         over its picture is the same blue in the file as in the app. */
+      --annotation-ink: #2f6fed;
+      --annotation-ink-muted: rgba(47, 111, 237, 0.72);
     }
     * { box-sizing: border-box; }
     html { -webkit-text-size-adjust: 100%; }
@@ -868,7 +873,8 @@ const EXPORT_CSS = `    :root {
        keeping that height as its floor. So the figure is as tall as the band or as the
        writing, whichever is deeper: a writing that runs past the bottom of the band
        grows white paper under the picture instead of disappearing into the crop.
-       It takes no pointer: the picture underneath is the one control here. */
+       It takes no pointer: the picture underneath is the one control here. The ink is
+       the pin's own: the writing is the mark's words, exactly as the page paints them. */
     .strip-writings {
       display: grid;
       position: relative;
@@ -878,7 +884,7 @@ const EXPORT_CSS = `    :root {
          after all; the padding is the air under the deepest writing. */
       padding-bottom: 6px;
       pointer-events: none;
-      color: #16224a;
+      color: var(--annotation-ink);
     }
     /* One card, at the annotation's own corner and width, in the annotation's own
        type — the scale is the page's, passed inline. */
@@ -917,6 +923,9 @@ const EXPORT_CSS = `    :root {
        that decides how far the figure grows under the picture. */
     .strip-writing.markdown-body > :first-child { margin-top: 0; }
     .strip-writing.markdown-body > :last-child { margin-bottom: 0; }
+    /* A writing's one quieter ink — a quote's — is the pin's blue taken back, not the
+       page's grey: inside a pinpointed writing there is no second palette. */
+    .strip-writing.markdown-body blockquote { color: var(--annotation-ink-muted); }
     /* The picture stays page-white. Everything under it is the note, and it sits
        on the same paper-green the strip list paints its cards with. The green
        runs to the card's edges: a chip inside the white padding would read as a

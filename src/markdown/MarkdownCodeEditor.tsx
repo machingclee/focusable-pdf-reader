@@ -148,7 +148,22 @@ export function MarkdownCodeEditor({
       // The popup exists to be typed into, so the caret starts in the editor
       // rather than behind the modal with nothing focused. A card editor that is
       // only warming up off-screen passes autofocus false.
-      if (autofocusRef.current) editor.focus();
+      if (autofocusRef.current) {
+        editor.focus();
+        /* …and once more when the frame that created this pane has finished.
+           `focus()` is the right moment to ask for the caret but not always the
+           moment it arrives: a pane created by the press that opened it is created
+           in the middle of that press, while another field — the notes column's
+           card editor, moved off-screen rather than unmounted — may still be
+           letting the caret go, and a caret taken in one dispatch can be taken back
+           by the next. Asking again, only while the pane still does not hold it, is
+           what makes the editor that opens the editor that is typed into; a reader
+           who has moved on in the meantime is not overruled, because the question is
+           Monaco's own focus and not "did anyone click". */
+        requestAnimationFrame(() => {
+          if (!editor.hasTextFocus()) editor.focus();
+        });
+      }
       installMonacoMarkdownBehaviours(editor, {
         // No preview to reveal into when the pane is embedded on its own.
         onDoubleClickLine: (line) => revealRef.current?.(line),

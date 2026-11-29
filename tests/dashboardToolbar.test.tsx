@@ -8,10 +8,12 @@
  * changes, and it is where the next app-level control goes — none of which
  * depends on the buttons being drawn.
  *
- * The height itself is CSS (`toolbar-slot`), so what can be checked here is what
- * the markup promises: a `.toolbar` row with a drag region in both builds, the
- * tools in a development one, and the strut in a packaged one, standing in for
- * the pill the hidden buttons would have made.
+ * The height itself is CSS, and it is the row's own rather than a pill's (see
+ * `.toolbar`'s `min-height`): the row is drawn whether or not it has controls, and
+ * a strut standing in for a hidden button is what used to leave the Dashboard's
+ * row a couple of pixels shorter than the PDF's. So what can be checked here is
+ * what the markup promises: a `.toolbar` row with a drag region in both builds, the
+ * tools in a development one, and nothing at all in a packaged one.
  */
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -36,7 +38,7 @@ describe("DashboardToolbar", () => {
     const html = renderRow(true);
     expect(html).toContain(">Flow<");
     expect(html).toContain(">Events<");
-    // Nothing to stand in for: the buttons are the row's height.
+    // Nothing stands in for the buttons: they ride in the row, they do not size it.
     expect(html).not.toContain("toolbar-slot");
   });
 
@@ -54,8 +56,13 @@ describe("DashboardToolbar", () => {
     expect(html).toContain('<div class="toolbar-cluster">');
   });
 
-  test("with nothing to draw, the strut holds the row at a pill's height", () => {
-    expect(renderRow(false)).toContain('class="toolbar-slot"');
+  test("with nothing to draw, the row is empty and nothing stands in for a pill", () => {
+    // The row's height is the stylesheet's, so a row with no controls is still a
+    // row of the chrome's height — and there is no strut to keep in step with a
+    // pill's box on whatever font the platform runs.
+    const html = renderRow(false);
+    expect(html).not.toContain("<button");
+    expect(html).not.toContain("toolbar-slot");
   });
 
   test("the window's error line is drawn in a packaged build too", () => {

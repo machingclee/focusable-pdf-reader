@@ -57,6 +57,16 @@ const PAGE_PREVIEW_GAP_PX = 8;
 const PAGE_PREVIEW_HIDE_DELAY_MS = 260;
 
 export type DashboardViewProps = {
+  /**
+   * On screen, or kept mounted behind the PDF view.
+   *
+   * The tab is hidden rather than unmounted (see `DashboardTab`), so the view has
+   * to know the difference: while it is hidden its layers that follow the pointer
+   * would stand over the page — portalled to the window's body, out of reach of
+   * the `display: none` that hides the tab — and its keys would be taken from the
+   * viewer. Everything the tab is *about* stays either way.
+   */
+  visible: boolean;
   /** Make this document the PDF on screen. */
   onOpenDocument: (document: PdfDocumentListItem) => void;
   /**
@@ -95,6 +105,7 @@ export type DashboardViewProps = {
 };
 
 export function DashboardView({
+  visible,
   onOpenDocument,
   onOpenDocumentInNewWindow,
   onOpenStrip,
@@ -252,7 +263,13 @@ export function DashboardView({
   // screen would leave the notes a sliver on a small one, so the ceiling is
   // re-applied whenever the tab changes size. A width that already fits is left
   // untouched.
+  //
+  // Only while the tab is drawn: hidden, it has no width at all, and a ceiling
+  // read off a box that is not there would pull a rail dragged wide on a large
+  // screen in to the unmeasured limit. Showing the tab starts the observer again,
+  // and it is what fits the rail to the window it comes back to.
   useEffect(() => {
+    if (!visible) return;
     const tab = notesRef.current;
     if (!tab || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
@@ -261,7 +278,7 @@ export function DashboardView({
     });
     observer.observe(tab);
     return () => observer.disconnect();
-  }, []);
+  }, [visible]);
 
   /**
    * Drag the seam between the two panes. The rail takes room from the notes and
@@ -392,7 +409,12 @@ export function DashboardView({
   // Where the pointer is decides whether the preview lives, so the whole window is
   // watched while one can be open. Nothing here is trusted to a mouseenter or a
   // mouseleave: only the coordinates, against the two boxes that hold it.
+  //
+  // While the tab is hidden there is nothing to watch for: the preview is closed
+  // with the tab (see the effect below), and following the pointer across the PDF
+  // view would only measure boxes that are not drawn.
   useEffect(() => {
+    if (!visible) return;
     const onMove = (event: MouseEvent) => {
       pagePreviewPointer.current = { x: event.clientX, y: event.clientY };
       if (pointerHoldsPreview()) {
@@ -416,15 +438,17 @@ export function DashboardView({
       window.removeEventListener("mousedown", onMove, true);
       document.removeEventListener("mouseleave", onLeaveWindow);
     };
-  }, [cancelPreviewHide, pointerHoldsPreview, releasePagePreview]);
+  }, [visible, cancelPreviewHide, pointerHoldsPreview, releasePagePreview]);
 
   pagePreviewOpen.current = pagePreview !== null;
 
   // Escape puts the preview away while the pointer is still on it. The key is
   // taken here, in front of the dashboard's other layers, so one press closes
   // the popover and leaves the event log where it was. A field keeps the key:
-  // Escape there still cancels the name or the filter.
+  // Escape there still cancels the name or the filter. Hidden, the tab has no
+  // preview and no claim on the key: it belongs to the viewer.
   useEffect(() => {
+    if (!visible) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || !pagePreviewOpen.current) return;
       const target = event.target;
@@ -435,7 +459,27 @@ export function DashboardView({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [hidePagePreview]);
+  }, [hidePagePreview, visible]);
+
+  /**
+   * The tab has left the row: the layers that follow the pointer go with it.
+   *
+   * A row's menu, the tag popover, the tag manager and the pages preview are
+   * portalled to the window's body, where the `display: none` that hides the tab
+   * cannot reach them: left open, they would stand over the PDF view the reader
+   * went back to, and their own Escape handlers would take the key from the page.
+   * They are the pointer's, not the reader's — a press that leaves the tab puts
+   * them away anyway — so they are closed here, while everything the tab is about
+   * (the selected document, the folded folders, the filter, the split and the
+   * lists' scroll) stays exactly as it was.
+   */
+  useEffect(() => {
+    if (visible) return;
+    setMenu(null);
+    setAssignment(null);
+    setTagManagerAnchor(null);
+    hidePagePreview();
+  }, [visible, hidePagePreview]);
 
   useEffect(
     () => () => {
@@ -512,8 +556,11 @@ export function DashboardView({
   // F2 and Enter open the same rename field as the row's menu. The key is the
   // column's: a row that has focus, or a press in the column that left focus on
   // the page. A text field, a folder control, the header buttons and the strips
-  // pane keep Enter for themselves.
+  // pane keep Enter for themselves. Hidden, the column is not the tab on screen
+  // and the key is the viewer's: Enter on a page must not rename a document the
+  // reader cannot see.
   useEffect(() => {
+    if (!visible) return;
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target;
       documentsColumnActive.current =
@@ -555,6 +602,7 @@ export function DashboardView({
     menu,
     selectedDocument,
     tagManagerAnchor,
+    visible,
     visibleDocuments,
   ]);
 
@@ -843,6 +891,9 @@ export function DashboardView({
             pdfDocumentId={selectedDocument.id}
             filePath={selectedDocument.file_path}
             documentName={selectedDocument.name}
+            // The tab stays mounted behind the PDF view, and the list is where
+            // most of the tab's layers are: it puts its own away while hidden.
+            visible={visible}
             emptyMessage="This document has no saved strips."
             onOpenStrip={(strip) => onOpenStrip(selectedDocument, strip)}
             onRevealNote={onRevealNote}

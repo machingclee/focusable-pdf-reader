@@ -123,6 +123,8 @@ export type PagesColumnProps = {
 };
 
 const NO_HITS: Array<{ index: number; boxes: SearchBox[] }> = [];
+/** Stands in for a page with no saved stroke, so the common case allocates nothing. */
+const NO_MARKS: readonly StripHighlight[] = [];
 
 export function PDFPages({
   pdf,
@@ -154,6 +156,24 @@ export function PDFPages({
     return map;
   }, [searchHits]);
 
+  /* The marks, grouped by page once rather than filtered per page per render.
+     `PdfPageView` is memoized, and a new array for a page that did not change is a
+     new prop, which is the memo deciding to redraw it — so a zoom step used to
+     rebuild every page in the document for a list of strokes none of them gained. */
+  const marksByPage = useMemo(() => {
+    const map = new Map<number, StripHighlight[]>();
+    for (const mark of highlights.marks) {
+      const list = map.get(mark.page) ?? [];
+      list.push(mark);
+      map.set(mark.page, list);
+    }
+    return map;
+  }, [highlights.marks]);
+
+  /* Pairing is a walk of the whole document: worth keeping while nothing about it
+     has changed, since this component re-renders on every zoom tick. */
+  const spreads = useMemo(() => (pdf ? pairPages(pdf.pages) : []), [pdf]);
+
   return (
     <div className="scroller" ref={scrollerRef}>
       {pdf ? (
@@ -167,7 +187,7 @@ export function PDFPages({
             ["--spread-gap" as string]: `${SPREAD_GAP_PX}px`,
           }}
         >
-          {pairPages(pdf.pages).map((pair) => (
+          {spreads.map((pair) => (
             <div className="page-spread" key={`${pdf.sourceName}-spread-${pair[0]!.index}`}>
               {pair.map((page) => (
                 <PdfPageView
@@ -176,20 +196,21 @@ export function PDFPages({
                   renderZoom={renderZoom}
                   hits={hitsByPage.get(page.index) ?? NO_HITS}
                   activeHit={activeHit}
-                  marks={highlights.marks.filter((mark) => mark.page === page.index)}
+                  marks={marksByPage.get(page.index) ?? NO_MARKS}
                   annotations={annotations.ofPage(page.index)}
                   highlighting={highlights.penDown}
-                  onStroke={(mark) => highlights.onStroke(page.index, mark)}
-                  onMarkContextMenu={(mark, x, y) => highlights.onMenu(page.index, mark, x, y)}
+                  onStroke={highlights.onStroke}
+                  onMarkContextMenu={highlights.onMenu}
                   annotating={annotations.toolArmed}
-                  onAnnotationPoint={(point, x, y) => annotations.onPlace(page.index, point, x, y)}
-                  onAnnotationMenu={(pin, x, y) => annotations.onMenu(pin, x, y)}
+                  onAnnotationPoint={annotations.onPlace}
+                  onAnnotationMenu={annotations.onMenu}
                   foundAnnotationId={annotations.foundId}
                   movingAnnotationId={annotations.movingId}
                   onAnnotationPress={annotations.onPress}
                   annotationContent={annotations.content}
                   annotationEdit={annotations.edit}
                   linkActionsRef={linkActionsRef}
+                  viewportRef={scrollerRef}
                 />
               ))}
             </div>

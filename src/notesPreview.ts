@@ -13,8 +13,11 @@
  *    thumbnail; the row falls back to its text excerpt (the component handles
  *    that, this module just rejects).
  *  - reading a book-sized PDF costs ~100-200 ms, so documents are cached across
- *    rows and tab switches (LRU, disposed on eviction), and rows only render
- *    once they scroll into view.
+ *    rows and tab switches (LRU, disposed on eviction), and paints are run two at
+ *    a time through one queue (`takePaintSlot`). Who asks, and when, is the
+ *    list's decision: a card asks as soon as it is mounted, and the row the
+ *    reader has scrolled to asks again `urgent` so it is not left behind the
+ *    cards above it.
  *
  * The crop keeps the page's **full width** and only the strip's height: a narrow
  * column crop is unreadable at thumbnail size, while the full-width band still
@@ -109,6 +112,15 @@ export type BandRender = {
   /** Resolves when the band is painted, or rejects if the render was cancelled. */
   promise: Promise<void>;
   cancel: () => void;
+  /**
+   * Whether pdf.js has begun this paint.
+   *
+   * A paint still waiting for a slot can be given up and asked for again — at the
+   * front of the queue — without throwing away any work, which is what a card the
+   * reader has scrolled to does (`StripThumbnail`'s `urgent`). A paint that has
+   * begun must be left to finish instead.
+   */
+  hasStarted: () => boolean;
 };
 
 /**
@@ -123,6 +135,63 @@ function enqueuePageRender(page: object, work: () => Promise<void>): Promise<voi
   const run = previous.catch(() => undefined).then(work);
   pageRenderChain.set(page, run.then(() => undefined, () => undefined));
   return run;
+}
+
+/**
+ * How many paints may be inside pdf.js at once.
+ *
+ * A frame's worth of cards asks for its picture at the same moment — a folder
+ * opened on a list of a hundred notes, or a scroll that brings six rows into view
+ * together — and pdf.js paints on the main thread. Every paint in flight is work
+ * the scroll has to wait behind, so a screenful of them turns a flick into a
+ * stutter, and each one also holds a canvas of its own. Two keeps the machine busy
+ * without taking the frame away from the reader.
+ *
+ * They wait in the order they asked, and the list asks top to bottom, so the queue
+ * reads like the page. One exception is worth the bookkeeping: a paint may ask as
+ * `urgent`, which means the reader is looking at that row *now*. It goes to the
+ * front of the queue instead of behind the cards above it, because the list may
+ * have asked for a hundred pictures in one go (every card paints as it is mounted,
+ * so scrolling finds the picture already there) and the row someone has just
+ * scrolled to is the one card whose blank box they can actually see.
+ */
+const MAX_CONCURRENT_PAINTS = 2;
+
+/** Paints inside pdf.js now, and the ones waiting for their turn. */
+let activePaints = 0;
+/**
+ * The queue, oldest ask first — except that an `urgent` ask is put in front of the
+ * ordinary ones. Urgent asks keep their own order among themselves, so two rows
+ * scrolled over in one gesture still paint in the order they were read.
+ */
+const waitingForPaint: Array<{ wake: () => void; urgent: boolean }> = [];
+
+function takePaintSlot(urgent = false): Promise<void> {
+  if (activePaints < MAX_CONCURRENT_PAINTS) {
+    activePaints += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const waiter = { wake: resolve, urgent };
+    if (!urgent) {
+      waitingForPaint.push(waiter);
+      return;
+    }
+    // Just past the urgent ones already waiting, not in front of them.
+    const firstOrdinary = waitingForPaint.findIndex((queued) => !queued.urgent);
+    if (firstOrdinary === -1) waitingForPaint.push(waiter);
+    else waitingForPaint.splice(firstOrdinary, 0, waiter);
+  });
+}
+
+function givePaintSlot(): void {
+  const next = waitingForPaint.shift();
+  // Handed over rather than freed, so the queue keeps its place in line.
+  if (next) {
+    next.wake();
+    return;
+  }
+  activePaints -= 1;
 }
 
 /**
@@ -153,15 +222,21 @@ export function isCancelledRender(cause: unknown): boolean {
  * canvas it never attaches, only to read its pixels back. What stops a paint is
  * `cancel`, not where the canvas lives — a row scrolled away cancels, and the
  * queued work then never starts.
+ *
+ * `options.urgent` puts the paint in front of the ordinary ones waiting for a slot:
+ * the list sets it for a row the reader is looking at (see `MAX_CONCURRENT_PAINTS`).
  */
 export function renderStripBand(
   canvas: HTMLCanvasElement,
   document: PDFDocumentProxy,
   band: { page_number: number; top: number; height: number; page_width: number },
   targetWidthPx: number,
+  options: { urgent?: boolean } = {},
 ): BandRender {
   let task: { cancel: () => void } | null = null;
   let stopped = false;
+  /** pdf.js has the paint: from here on it is work to finish, not to re-queue. */
+  let started = false;
 
   const promise = (async () => {
     const page = await document.getPage(band.page_number);
@@ -189,9 +264,18 @@ export function renderStripBand(
       const viewport = page.getViewport({ scale: layout.scale });
       await enqueuePageRender(page, async () => {
         if (stopped) return;
-        const renderTask = page.render({ canvasContext: context, canvas, viewport });
-        task = renderTask;
-        await renderTask.promise;
+        // A paint that is already cancelled never takes a slot, so a row that
+        // scrolled away does not hold the row behind it back.
+        await takePaintSlot(options.urgent === true);
+        try {
+          if (stopped) return;
+          started = true;
+          const renderTask = page.render({ canvasContext: context, canvas, viewport });
+          task = renderTask;
+          await renderTask.promise;
+        } finally {
+          givePaintSlot();
+        }
       });
     } finally {
       context.restore();
@@ -206,6 +290,7 @@ export function renderStripBand(
       stopped = true;
       task?.cancel();
     },
+    hasStarted: () => started,
   };
 }
 
@@ -224,6 +309,7 @@ export function renderPreviewPage(
 ): BandRender {
   let cancelled = false;
   let task: { cancel: () => void } | null = null;
+  let started = false;
 
   const promise = (async () => {
     const page = await document.getPage(pageNumber);
@@ -244,9 +330,19 @@ export function renderPreviewPage(
       // A canvas may be detached and still wanted (the HTML export reads pixels
       // back from one); only `cancel` means the paint is no longer wanted.
       if (cancelled) return;
-      const renderTask = page.render({ canvasContext: context, canvas, viewport });
-      task = renderTask;
-      await renderTask.promise;
+      // Urgent, because a whole page preview is always asked for by a reader — a
+      // row of the documents rail, a hovered page — where a strip card may be
+      // painting itself off-screen in advance. The one on screen goes first.
+      await takePaintSlot(true);
+      try {
+        if (cancelled) return;
+        started = true;
+        const renderTask = page.render({ canvasContext: context, canvas, viewport });
+        task = renderTask;
+        await renderTask.promise;
+      } finally {
+        givePaintSlot();
+      }
     });
   })();
 
@@ -256,5 +352,6 @@ export function renderPreviewPage(
       cancelled = true;
       task?.cancel();
     },
+    hasStarted: () => started,
   };
 }

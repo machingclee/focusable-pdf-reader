@@ -36,9 +36,10 @@ import { noteApi } from "../store/api/noteApi";
 import { noteFolderApi } from "../store/api/noteFolderApi";
 import { copyTextToClipboard } from "../clipboard";
 import { clearNoteReferenceWidth, noteReferenceMarkdown, replaceNoteReferenceWidth } from "../noteReference";
-import { formatSavedAt, noteSummary } from "../notesText";
+import { formatSavedAt, hasNoteText, noteSummary } from "../notesText";
 import { filterNotes, noteMatchesQuery, parseNoteQuery } from "../noteFilter";
 import { clampNoteEditorHeight } from "../noteEditorHeight";
+import { releaseCaret } from "../editorCaret";
 import type { StripMark } from "../store/slices/panelsSlice";
 import type { AnnotationWithDocument, Note, NoteWithDocument, NoteFolderWithNotes } from "../types/dto";
 import { planStripDrop, type StripGroup } from "../stripOrder";
@@ -200,6 +201,17 @@ export type StripListProps = {
   /** Shown when this document has no strips at all. */
   emptyMessage: string;
   /**
+   * Is this list the one on screen?
+   *
+   * The Dashboard tab is hidden rather than unmounted behind the PDF view (see
+   * `DashboardTab`), so the list stays mounted too — and its menus, its new-folder
+   * prompt, its card editor and its note dialog are portalled to the window's
+   * body, out of reach of the `display: none` that hides the tab. They are put away
+   * with the tab; the selection, the filters, the folded folders and the scroll are
+   * what the list keeps.
+   */
+  visible?: boolean;
+  /**
    * Strip whose remark should open in the inline editor as soon as the list has
    * it. Used right after a strip is saved, so the new note starts in its field.
    */
@@ -277,6 +289,7 @@ export function StripList({
   filePath,
   documentName,
   emptyMessage,
+  visible = true,
   pendingEditId = null,
   onPendingEditHandled,
   revealId = null,
@@ -462,6 +475,26 @@ export function StripList({
     return node;
   });
 
+  /**
+   * The tab has left the row: the layers this list keeps outside it go too.
+   *
+   * The row's menu, the new-folder prompt, the card editor and the note's popup
+   * are portalled to the window's body so they can stand over the list, and a
+   * portal is not reached by the `display: none` that hides the tab: left open,
+   * they would stand over the PDF view the reader has gone back to — and the
+   * popup's `.note-backdrop` would take every Escape meant for the page. They are
+   * the layers of a press, not the place the reader is in; the selection, the
+   * filters, the folded folders and the scroll stay exactly as they were.
+   */
+  useEffect(() => {
+    if (visible) return;
+    setNewFolderAt(null);
+    setMenu(null);
+    setEdit(null);
+    setNoteTarget(null);
+    setNoteError(null);
+  }, [visible]);
+
   const startEdit = useCallback((strip: Note, height?: number) => {
     setEdit({ id: strip.id, draft: strip.remark, height });
     setMenu(null);
@@ -487,6 +520,21 @@ export function StripList({
     editorHolder.addEventListener("focusin", remember);
     return () => editorHolder.removeEventListener("focusin", remember);
   }, [editorHolder]);
+
+  /* The caret the box is putting away — the mirror of the one `EditorSlot` puts back.
+     Cancelling a note moves the node into the park rather than unmounting it, so its
+     Monaco pane lives on, off-screen and `inert`, and the caret goes with it: a field
+     that keeps the caret is a field the next one cannot take. That is the reader's
+     next gesture here — cancel a note, then double-click a pin on the page — and with
+     the caret still parked, the pin's sheet opens and takes nothing, so every letter
+     typed lands in a box nobody can see (`editorCaret.ts`). Done after the park move,
+     which is a layout effect's cleanup, so the node is already off-screen when it is
+     told to let go; `holderFocus` is untouched, so a later card still gets its caret
+     back where the reader left it. */
+  useEffect(() => {
+    if (edit) return;
+    releaseCaret(editorHolder);
+  }, [edit, editorHolder]);
 
   /**
    * Make sure a card a request is about is not hidden by the filter.
@@ -642,11 +690,13 @@ export function StripList({
     let wanted = place();
     scroller.scrollTop = wanted;
 
-    /* A card's snapshot renders a frame or three after it comes into view, and an
-       unpainted canvas is much taller than the band it will show, so the list keeps
-       changing height under the card for a moment. Keep re-taking the line for a
-       second — and stop the instant the reader scrolls anywhere themselves, which
-       is what `wanted` is for. */
+    /* A card's picture is painted a frame or three after it comes into view, and
+       its note is parsed from markdown a frame after that — a card whose remark
+       turns out to be a heading and a list is taller than the plain text that stood
+       in for it. The preview itself no longer changes the card's height:
+       `previewAspectRatio` reserves the band's box before the paint. Keep re-taking
+       the line for a second anyway — and stop the instant the reader scrolls
+       anywhere themselves, which is what `wanted` is for. */
     const deadline = performance.now() + 1000;
     const settle = () => {
       settleFrame.current = null;
@@ -940,7 +990,7 @@ export function StripList({
     // Plain text only for the tooltip and the "has a note" test; the card
     // itself renders the markdown.
     const summary = noteSummary(strip.remark);
-    const hasNote = strip.remark.trim().length > 0;
+    const hasNote = hasNoteText(strip.remark);
     const label = summary || strip.text_excerpt || "";
     // A new note is open. Folded, the preview and the writing both go, and
     // the page line stays — "Page N · … · no note" when nothing was written.
@@ -992,6 +1042,10 @@ export function StripList({
             highlights={strip.highlights}
             annotations={strip.annotations}
             title={label || `Page ${strip.page_number}`}
+            // Every card in the list paints its page as it is mounted, rather than
+            // when it is scrolled to: a column of notes is read by scrolling, and a
+            // card that arrives as a blank box filling in reads as a flicker.
+            eager
             onOpen={() => {
               // Clicking a card is a selection too: it is the one the reader chose.
               markSelected(strip.id);
