@@ -9,8 +9,8 @@
  * scrolled at all — the offsets are pinned at zero — so a zoom on a word beside
  * the sheet's middle line has nothing to move: the page grows about its own
  * centre and the word slides out from under the pointer. The same happens at the
- * document's first page, where there is nothing above it to scroll to. The
- * reader is left holding a zoom that "works, but around the page's centre".
+ * document's first page, where there is nothing above it to scroll to. The reader
+ * is left holding a zoom that "works, but around the page's centre".
  *
  * So the correction is split in two. The scroller takes what it can, and the page
  * column carries the rest as its own offset — a translate, which nothing clamps.
@@ -19,11 +19,23 @@
  * part of this: `scrollTop = 100` moves the pages up by 100, and `translateY(100)`
  * moves them down by 100, so one is the other with its sign flipped.
  *
- * The offset is cumulative — a second notch of the wheel corrects against the
- * pages as the first one left them — and it is dropped by the callers when the
- * reader establishes a place some other way (a jump, Fit, another document, a
- * spread), because then the scroll is the truth again and an old offset would be
- * a page drawn off its own offset.
+ * ## The offset is only for an axis the scroller cannot move at all
+ *
+ * A translate is not scrollable, and that is the whole of what can go wrong here.
+ * The reader can always scroll back an offset the *scroller* took; an offset the
+ * *column* took hides its slice of the document for good. Both ends are exposed,
+ * and it is the end behind them they will look for: with the column displaced left
+ * by 110px, `scrollLeft` at zero still leaves those 110px off screen, and no
+ * gesture puts them back.
+ *
+ * So an axis that has any range at all gets no column offset, and the anchored
+ * point is allowed to drift instead — which is what every other viewer does, and
+ * what the reader's own scroll can undo. An axis with no range is the case the
+ * column exists for, and there the offset is the only answer there is.
+ *
+ * The offset already carried is folded back in before this decides, so a column
+ * that was displaced does not keep its displacement once a range opens up under
+ * it — which is what a zoom-in does.
  *
  * Kept apart from the hook so the arithmetic can be read and tested on its own.
  */
@@ -60,26 +72,37 @@ export type PanResult = {
 };
 
 /**
+ * One axis of {@link panAndScroll}.
+ *
+ * The content's displacement from its laid-out place is `pan - scroll`, and the
+ * correction asks for `error` less of it. Where the scroller cannot express the
+ * answer — it has no range, or the answer is past one of its ends — the column
+ * carries what is left, but only on an axis that has no range at all: see the
+ * note at the top of the file.
+ */
+function axis(scroll: number, error: number, limit: number, pan: number) {
+  const max = Math.max(0, limit);
+  // Folded in first: an offset already on the column moves the pages exactly as a
+  // scroll offset of the same size would in the other direction, so expressing it
+  // through the scroller costs nothing and gives the range its chance to hold it.
+  const displaced = pan - scroll - error;
+  const held = Math.min(max, Math.max(0, -displaced));
+  // An axis with range puts the whole answer in the offsets and takes no offset on
+  // the column, even when the answer is past its end: what it cannot reach the
+  // anchored point drifts by, rather than becoming unreachable itself.
+  const carried = max > 0 ? 0 : held + displaced;
+  return { scroll: held, pan: carried };
+}
+
+/**
  * Split one zoom correction between the scroller and the page column.
  *
  * The scroller takes the whole error where its own range allows it, which is the
- * ordinary case. What it cannot do — because the offset would have to go negative,
- * or past its end — the column carries instead, so the anchored point lands under
- * the pointer either way.
+ * ordinary case. On an axis that cannot scroll at all, the column carries it
+ * instead, so the anchored point lands under the pointer either way.
  */
 export function panAndScroll({ error, scroll, limit, pan }: PanCorrection): PanResult {
-  const maxX = Math.max(0, limit.x);
-  const maxY = Math.max(0, limit.y);
-  const wantX = scroll.x + error.x;
-  const wantY = scroll.y + error.y;
-  const nextX = Math.min(maxX, Math.max(0, wantX));
-  const nextY = Math.min(maxY, Math.max(0, wantY));
-  // What the scroller could not do. It moves the pages by `-offset`, so the shortfall
-  // is the same error with the direction the column has to take.
-  const shortfallX = wantX - nextX;
-  const shortfallY = wantY - nextY;
-  return {
-    scroll: { x: nextX, y: nextY },
-    pan: { x: pan.x - shortfallX, y: pan.y - shortfallY },
-  };
+  const x = axis(scroll.x, error.x, limit.x, pan.x);
+  const y = axis(scroll.y, error.y, limit.y, pan.y);
+  return { scroll: { x: x.scroll, y: y.scroll }, pan: { x: x.pan, y: y.pan } };
 }

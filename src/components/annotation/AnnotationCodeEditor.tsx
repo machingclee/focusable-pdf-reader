@@ -77,9 +77,12 @@ export type AnnotationCodeEditorProps = {
   /** The markdown being changed. */
   value: string;
   /**
-   * The pane's type, in CSS px: the size the pin is drawn at — 9 pt times the zoom —
-   * which both shells write in, so the words are read at the size they will be pinned
-   * at (`annotationDraftFontPx`, and `annotationEditorBox.ts` for the other shell).
+   * The pane's type, in CSS px.
+   *
+   * On paper it is the pin's own size — 9 pt times the zoom — so the words being
+   * changed are read at the size they are drawn at (`annotationEditorBox.ts`). In the
+   * box a new pin is written in it is that box's field size
+   * (`ANNOTATION_DRAFT_FONT_PX`), which is the window's and not the page's.
    */
   fontSize: number;
   onChange: (value: string) => void;

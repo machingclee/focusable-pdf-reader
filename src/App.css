@@ -6762,10 +6762,7 @@ body.is-resizing-note * {
 
 /* The field the words fall back to while Monaco's chunk is on its way: the same type
    and the same corner, standing exactly where the editor will. It paints nothing, so
-   the frame's grey shows through it and the field matches the pane.
-   The size is the box's — the pin's own on this page (`annotationDraftFontPx`) — and
-   the component writes it on the field, because it is a measurement of the page and
-   not a constant of the stylesheet: `font: inherit` would take the chrome's 13px. */
+   the frame's grey shows through it and the field matches the pane. */
 .ann-editor-field {
   display: block;
   width: 100%;
@@ -6779,6 +6776,8 @@ body.is-resizing-note * {
   background: transparent;
   color: var(--text);
   font: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 
 .ann-editor-error {

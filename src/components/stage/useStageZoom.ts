@@ -53,6 +53,7 @@ import {
   type ZoomPoint,
 } from "../../zoomPoint";
 import type { TransientZoom } from "./createTransientZoom";
+import { wheelGapSince, wheelSettle } from "../../wheelCadence";
 import type { ZoomAnchor } from "../pdf-page/useScrollAnchor";
 
 type WebKitGestureEvent = Event & {
@@ -60,22 +61,6 @@ type WebKitGestureEvent = Event & {
   clientX: number;
   clientY: number;
 };
-
-/**
- * How long the wheel has to be still before a zoom it drove is committed.
- *
- * A wheel has no end event, so quiet is the only end there is, and this timer is
- * the whole of "the reader has stopped". It only has to be longer than the gap
- * between the events of one gesture — a trackpad emits at the display's own rate,
- * so eight or sixteen milliseconds — and short enough that what follows the
- * decision does not read as a lag.
- *
- * Kept deliberately below the canvases' own debounce (`RENDER_ZOOM_DEBOUNCE_MS`),
- * because the two are doing different jobs: this one ends a gesture, and that one
- * coalesces the redraws a run of separate gestures would otherwise start. A wheel
- * too slow to be one gesture is several zoom steps, and each is worth committing.
- */
-const WHEEL_SETTLE_MS = 60;
 
 export type StageZoomOptions = {
   stageRef: RefObject<HTMLDivElement | null>;
@@ -265,8 +250,15 @@ export function useStageZoom({
        of that page's box, and a scaled box reports a different fraction. */
     let anchorAtStart: ZoomAnchor | null = null;
     let settleTimer: number | null = null;
+    /** When the wheel last spoke, and the gap before it: what sizes the wait. */
+    let wheelSpokeAt = 0;
+    let wheelGap = 0;
 
     const startTransient = (focus: ZoomPoint) => {
+      // One zoom at a time. A burst already has its frame and its anchor, and both
+      // were taken before anything was scaled — measuring them again now would read
+      // a page through the live transform and get the fractions wrong.
+      if (transient.active) return;
       anchorAtStart = captureZoomAnchor(focus.x, focus.y);
       if (!transient.begin(focus)) anchorAtStart = null;
     };
@@ -335,8 +327,14 @@ export function useStageZoom({
       // Accumulated against what the gesture has asked for so far, not against the
       // committed zoom: the store has not moved and will not until the end.
       zoomBy(transient.wanted * factor, { x, y });
+      // The cadence the reader is turning the wheel at, which is what the wait for
+      // the next notch is sized from. A pause long enough to be a new spin forgets
+      // it, so a lone notch is never left waiting on an old spin's rhythm.
+      const now = performance.now();
+      wheelGap = wheelGapSince(now, wheelSpokeAt);
+      wheelSpokeAt = now;
       clearSettleTimer();
-      settleTimer = window.setTimeout(endTransient, WHEEL_SETTLE_MS);
+      settleTimer = window.setTimeout(endTransient, wheelSettle(wheelGap));
     };
 
     const onGestureStart = (event: Event) => {
@@ -392,6 +390,7 @@ export function useStageZoom({
     return () => {
       observer.disconnect();
       clearSettleTimer();
+      wheelSpokeAt = 0;
       // A scale left on a column that is about to be discarded is harmless, but the
       // one that is not — a viewer keeping its column while this effect re-runs —
       // would be drawn at a zoom nothing else knows about.
