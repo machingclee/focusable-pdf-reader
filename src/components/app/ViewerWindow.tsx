@@ -76,6 +76,7 @@ import { useAnnotationLifecycle } from "../../components/annotation/useAnnotatio
 import { AnnotationMarkdownDialog } from "../../components/annotation/AnnotationMarkdownDialog";
 import { useReferenceViewer } from "../../components/app/useReferenceViewer";
 import { useStageZoom } from "../../components/stage/useStageZoom";
+import { createTransientZoom, type TransientZoom } from "../../components/stage/createTransientZoom";
 import { SaveToast } from "../../components/app/SaveToast";
 import { PdfDropVeil } from "../../components/app/PdfDropVeil";
 import { PdfFileInput } from "../../components/app/PdfFileInput";
@@ -312,6 +313,20 @@ export function ViewerWindow() {
     openExternal: () => { },
   });
   const zoomAnchorRef = useRef<ZoomAnchor | null>(null);
+  /**
+   * The scale a live zoom gesture draws, before anything is committed.
+   *
+   * Made here, once, and never replaced: it is three refs and a closure, all of
+   * which outlive every render, so the object the stage hook's listeners drive is
+   * the same one the correction pass settles. It lives behind a ref because
+   * `applyZoom`, which is defined further down past a great deal of the viewer, has
+   * to be able to interrupt it.
+   */
+  const transientRef = useRef<TransientZoom | null>(null);
+  if (transientRef.current === null) {
+    transientRef.current = createTransientZoom({ scrollerRef, panRef, zoomRef });
+  }
+  const transient = transientRef.current;
   /**
    * Set when the next zoom change is the viewer's answer to a column opening or
    * closing, not the reader's own zoom. Only that change has to repaint the
@@ -1566,15 +1581,35 @@ export function ViewerWindow() {
   /* Applied straight away, never tweened: a zoom step has to land under the
      key press that caused it. Smoothness comes from the step being small
      (ZOOM_STEP) plus the page geometry being a CSS variable, not from
-     animating towards a target. */
-  const applyZoom = useCallback((nextZoom: number, clientX: number, clientY: number) => {
-    const current = zoomRef.current;
-    const clamped = clamp(nextZoom, MIN_ZOOM, MAX_ZOOM);
-    if (Math.abs(clamped - current) < 0.0001) return;
-    zoomAnchorRef.current = captureZoomAnchor(clientX, clientY);
-    zoomRef.current = clamped;
-    setZoom(clamped);
-  }, [captureZoomAnchor]);
+     animating towards a target.
+
+     The continuous halves of a zoom — a trackpad pinch, a `⌘`-wheel — do not come
+     through here per tick. They draw themselves as a transform (`transient`) and
+     call this once, at the end, with the place on the page they were holding. */
+  const applyZoom = useCallback(
+    (
+      nextZoom: number,
+      clientX: number,
+      clientY: number,
+      anchor?: ZoomAnchor | null,
+    ) => {
+      const current = zoomRef.current;
+      const clamped = clamp(nextZoom, MIN_ZOOM, MAX_ZOOM);
+      if (Math.abs(clamped - current) < 0.0001) return;
+      // A zoom from anywhere else — a key, Fit, a column opening — supersedes
+      // whatever the fingers are still doing. Its scale has to go before the anchor
+      // below measures a page, because a scaled page reports a scaled box. The
+      // commit of a gesture is not "somewhere else": it is this change, and it is
+      // left for `useScrollAnchor` to take off.
+      transientRef.current?.interrupt();
+      // An anchor the caller measured is the one to trust: a gesture has to take it
+      // before it scales anything, and by now there is nothing left to measure.
+      zoomAnchorRef.current = anchor === undefined ? captureZoomAnchor(clientX, clientY) : anchor;
+      zoomRef.current = clamped;
+      setZoom(clamped);
+    },
+    [captureZoomAnchor],
+  );
 
   const commitStripCenter = useCallback((clientX: number, clientY: number, stageY: number) => {
     parkedCenterYRef.current = stageY;
@@ -1713,10 +1748,12 @@ export function ViewerWindow() {
   }, [applyPan]);
 
   // Another document starts from its own pages and its own offsets: an offset left
-  // by the last one would draw the new pages off them.
+  // by the last one would draw the new pages off them, and a scale left by a gesture
+  // on the last one would draw them at a zoom nothing else knows about.
   useEffect(() => {
     resetPan();
-  }, [pdf, resetPan]);
+    transient.abort();
+  }, [pdf, resetPan, transient]);
 
   /**
    * The corrections that hold the reader's place: the point a zoom keeps still,
@@ -1732,6 +1769,7 @@ export function ViewerWindow() {
     pan: panRef,
     applyPan,
     restoreHoldUntil,
+    transient,
     trigger: { zoom, layout: pageLayout },
   });
 
@@ -2156,6 +2194,8 @@ export function ViewerWindow() {
     layoutZoomRef,
     layoutZoomAnchor,
     applyZoom,
+    transient,
+    captureZoomAnchor,
     cursorRef,
     layoutColumns: { eventLogOpen, notesPanelOpen, notesDetached, view },
   });

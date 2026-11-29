@@ -29,12 +29,20 @@
  * what repaints it, so one is made (`nudgePaint`): two pixels on the next frame and
  * back on the one after, which nobody can see, and only while the reader has not
  * scrolled in the meantime. The reader's own zoom has no such problem.
+ *
+ * **A gesture's zoom arrives scaled.** A pinch or a `⌘`-wheel draws itself as an
+ * inline transform on the page column so the continuous half costs nothing (see
+ * `createTransientZoom`), and by the time this pass runs the store and the layout
+ * have caught up but that transform is still on. Every box measured below is read
+ * as the page's *layout* box, so the scale comes off first (`settle`) — in this same
+ * layout effect, so no frame is painted at the zoom the gesture started from.
  */
 import { useLayoutEffect, useRef } from "react";
 import type { RefObject } from "react";
 import type { PageLayout } from "../../pageLayout";
 import type { ScrollerPlace } from "./useScrollerPlace";
 import { panAndScroll, type PanPoint } from "../../zoomPan";
+import type { TransientZoom } from "../stage/createTransientZoom";
 
 /**
  * The screen point a zoom holds still: where it was, on which page, and where on
@@ -81,6 +89,13 @@ export type ScrollAnchorOptions = {
    * the reader is, and it re-aligns the strip itself after the rescale.
    */
   restoreHoldUntil: RefObject<number>;
+  /**
+   * The scale a live gesture drew, and what is left of it.
+   *
+   * Optional because the correction is asked for by more than the gesture paths;
+   * with none, nothing below changes.
+   */
+  transient?: TransientZoom | null;
   /** Run after a zoom, and after a layout change. */
   trigger: { zoom: number; layout: PageLayout };
 };
@@ -95,6 +110,7 @@ export function useScrollAnchor({
   pan,
   applyPan,
   restoreHoldUntil,
+  transient = null,
   trigger,
 }: ScrollAnchorOptions): void {
   // Through a ref: the correction belongs to the change that asked for it, and a
@@ -103,6 +119,12 @@ export function useScrollAnchor({
   settleLatest.current = settleScrollTop;
 
   useLayoutEffect(() => {
+    /* The gesture's own scale comes off first, and this is the only place that can
+       take it off: the commit that changed `--zoom` has been rendered, the browser
+       has not painted, and everything below measures a page's box. A box read
+       through the scale would be corrected against a size the layout never had. */
+    transient?.settle();
+
     const fromLayout = layoutZoomRef.current;
     layoutZoomRef.current = false;
     const anchor = zoomAnchorRef.current;
@@ -113,10 +135,14 @@ export function useScrollAnchor({
       zoomAnchorRef.current = null;
       return;
     }
-    if (!anchor || !scroller) return;
+    if (!anchor || !scroller) {
+      return;
+    }
     zoomAnchorRef.current = null;
     const page = scroller.querySelector<HTMLElement>(`[data-page="${anchor.page}"]`);
-    if (!page) return;
+    if (!page) {
+      return;
+    }
     // Hold the anchor by moving scrollTop. That offset change is the same
     // passage at a new zoom, so it must not become a history mark.
     scrollerPlace.suspendRecording();
@@ -181,6 +207,7 @@ export function useScrollAnchor({
     restoreHoldUntil,
     scrollerPlace,
     scrollerRef,
+    transient,
     trigger.zoom,
     zoomAnchorRef,
   ]);
