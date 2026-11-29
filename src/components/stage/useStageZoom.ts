@@ -23,7 +23,20 @@
  * area it had instead of being cut off at the same zoom.
  *
  * The same measurement owns the stage's wheel and pinch handlers, which are the
- * other way the page area changes what the reader sees.
+ * other way the page area changes what the reader sees. Those two are the viewer's
+ * only *continuous* zoom, and they are split in two phases so the continuous half
+ * never reaches React:
+ *
+ * - **While the gesture is live** the handlers drive `transient` — an inline
+ *   `transform` on the page column, in the frame the fingers moved in. Nothing is
+ *   dispatched, nothing is laid out and no scroll offset is written, so a pinch on
+ *   a long document costs the same as one on a short one.
+ * - **When it ends** — a `gestureend`, or the wheel going quiet, since a wheel has
+ *   no end of its own — the zoom is committed once, and `useScrollAnchor` puts the
+ *   anchored point back where it was.
+ *
+ * A wheel with no modifier is the reader scrolling, and it ends a zoom burst before
+ * the pages move under a scale that belongs to the old one.
  */
 import {
   useEffect,
@@ -39,12 +52,30 @@ import {
   type ZoomGestureKind,
   type ZoomPoint,
 } from "../../zoomPoint";
+import type { TransientZoom } from "./createTransientZoom";
+import type { ZoomAnchor } from "../pdf-page/useScrollAnchor";
 
 type WebKitGestureEvent = Event & {
   scale: number;
   clientX: number;
   clientY: number;
 };
+
+/**
+ * How long the wheel has to be still before a zoom it drove is committed.
+ *
+ * A wheel has no end event, so quiet is the only end there is, and this timer is
+ * the whole of "the reader has stopped". It only has to be longer than the gap
+ * between the events of one gesture — a trackpad emits at the display's own rate,
+ * so eight or sixteen milliseconds — and short enough that what follows the
+ * decision does not read as a lag.
+ *
+ * Kept deliberately below the canvases' own debounce (`RENDER_ZOOM_DEBOUNCE_MS`),
+ * because the two are doing different jobs: this one ends a gesture, and that one
+ * coalesces the redraws a run of separate gestures would otherwise start. A wheel
+ * too slow to be one gesture is several zoom steps, and each is worth committing.
+ */
+const WHEEL_SETTLE_MS = 60;
 
 export type StageZoomOptions = {
   stageRef: RefObject<HTMLDivElement | null>;
@@ -60,8 +91,26 @@ export type StageZoomOptions = {
   layoutZoomRef: RefObject<boolean>;
   /** The reader's place, in stage coordinates, a layout change scales around. */
   layoutZoomAnchor: (scroller: HTMLElement) => { x: number; y: number };
-  /** Scale and re-anchor the page. */
-  applyZoom: (next: number, clientX: number, clientY: number) => void;
+  /**
+   * Scale and re-anchor the page.
+   *
+   * `anchor` is the place on a page to hold still, when the caller already knows it
+   * — a gesture measures its anchor before it scales anything, which is the only
+   * moment that measurement can be taken. Omitted, this measures it here.
+   */
+  applyZoom: (
+    next: number,
+    clientX: number,
+    clientY: number,
+    anchor?: ZoomAnchor | null,
+  ) => void;
+  /** The transient scale a live gesture draws, committed when it ends. */
+  transient: TransientZoom;
+  /**
+   * The point a zoom holds still, as the viewer measures it — a page and a place
+   * on it. Asked once per gesture, before anything is scaled.
+   */
+  captureZoomAnchor: (clientX: number, clientY: number) => ZoomAnchor | null;
   /** The pointer's last place, the fallback anchor for a gesture with no position. */
   cursorRef: RefObject<{ x: number; y: number } | null>;
   /** The docked columns' and the tab's open state: each of them is a layout change. */
@@ -86,6 +135,8 @@ export function useStageZoom({
   layoutZoomRef,
   layoutZoomAnchor,
   applyZoom,
+  transient,
+  captureZoomAnchor,
   cursorRef,
   layoutColumns,
 }: StageZoomOptions): StageZoom {
@@ -98,6 +149,14 @@ export function useStageZoom({
   const laidOutWidth = useRef(0);
   /** A pinch is in flight, so its own wheel events must not zoom as well. */
   const gestureActive = useRef(false);
+  /**
+   * The zoom a pinch began at.
+   *
+   * A gesture's `scale` is cumulative from its own start, so it is a factor on this
+   * and never on the running zoom, which would compound it. The transient holds the
+   * same number while it is live, but a viewer with no page column has no transient,
+   * and the committed path still needs a fixed base.
+   */
   const gestureStartZoom = useRef(1);
 
   const measure = (width: number, height: number) => {
@@ -201,56 +260,153 @@ export function useStageZoom({
       });
     };
 
+    /* The place on a page this gesture is holding still, measured before anything
+       is scaled. It cannot be measured later: an anchor names a page and a fraction
+       of that page's box, and a scaled box reports a different fraction. */
+    let anchorAtStart: ZoomAnchor | null = null;
+    let settleTimer: number | null = null;
+
+    const startTransient = (focus: ZoomPoint) => {
+      anchorAtStart = captureZoomAnchor(focus.x, focus.y);
+      if (!transient.begin(focus)) anchorAtStart = null;
+    };
+
+    /**
+     * Ask for a zoom, in the phase that is cheapest while a gesture is live.
+     *
+     * With no page column to scale — a viewer with no document, or one not on
+     * screen — there is nothing transient to draw, so the committed path answers
+     * each step directly. That is the old behaviour, and it is the right one there:
+     * there is no page for the cost to be about.
+     */
+    const zoomBy = (wanted: number, focus: ZoomPoint) => {
+      if (!transient.active) {
+        applyZoom(wanted, focus.x, focus.y);
+        return;
+      }
+      transient.follow(wanted, focus);
+    };
+
+    const clearSettleTimer = () => {
+      if (settleTimer === null) return;
+      window.clearTimeout(settleTimer);
+      settleTimer = null;
+    };
+
+    /** The gesture is over: let the store, and so the layout, catch up with it. */
+    const endTransient = () => {
+      clearSettleTimer();
+      const done = transient.end();
+      const anchor = anchorAtStart;
+      anchorAtStart = null;
+      if (!done) return;
+      // A gesture that went nowhere — the fingers came back, or never crossed a
+      // tick — has no change for the store to make, so the scale is just taken off.
+      if (Math.abs(done.zoom - zoomRef.current) < 1e-4) {
+        transient.abort();
+        return;
+      }
+      // The fingers may have drifted since the frame was taken, and the content
+      // went with them: the place the anchor names is under the *current* focus.
+      applyZoom(
+        done.zoom,
+        done.focus.x,
+        done.focus.y,
+        anchor ? { ...anchor, clientX: done.focus.x, clientY: done.focus.y } : undefined,
+      );
+    };
+
     const onWheel = (event: WheelEvent) => {
       if (gestureActive.current) {
         event.preventDefault();
         return;
       }
-      if (!event.ctrlKey && !event.metaKey) return;
+      if (!event.ctrlKey && !event.metaKey) {
+        // The reader scrolling: whatever was being zoomed has ended, and the pages
+        // are about to move out from under its scale.
+        if (transient.active) endTransient();
+        return;
+      }
       event.preventDefault();
       const intensity = event.deltaMode === 1 ? 0.05 : 0.0018;
       const factor = Math.exp(-event.deltaY * intensity);
       const { x, y } = pointFor(event, "wheel");
-      applyZoom(zoomRef.current * factor, x, y);
+      if (!transient.active) startTransient({ x, y });
+      // Accumulated against what the gesture has asked for so far, not against the
+      // committed zoom: the store has not moved and will not until the end.
+      zoomBy(transient.wanted * factor, { x, y });
+      clearSettleTimer();
+      settleTimer = window.setTimeout(endTransient, WHEEL_SETTLE_MS);
     };
 
     const onGestureStart = (event: Event) => {
       event.preventDefault();
       gestureActive.current = true;
+      const { x, y } = pointFor(event, "gesture");
       gestureStartZoom.current = zoomRef.current;
+      startTransient({ x, y });
     };
 
     const onGestureChange = (event: Event) => {
       event.preventDefault();
+      if (!gestureActive.current) return;
       const { scale } = event as WebKitGestureEvent;
       const { x, y } = pointFor(event, "gesture");
-      applyZoom(gestureStartZoom.current * scale, x, y);
+      const wanted = gestureStartZoom.current * (Number.isFinite(scale) && scale > 0 ? scale : 1);
+      zoomBy(wanted, { x, y });
     };
 
     const onGestureEnd = (event: Event) => {
       event.preventDefault();
       gestureActive.current = false;
+      endTransient();
     };
 
     const preventGesture = (event: Event) => event.preventDefault();
+
+    /**
+     * Something else is about to read a page's box, so the scale has to go first:
+     * every hit test and every layout anchor below is measured against the page's
+     * layout box. A press is the one that matters — a pin, a stroke, a strip — and
+     * a window losing focus means the `gestureend` will never arrive.
+     *
+     * The settle is here rather than left to the correction pass because the press
+     * hit-tests on this very event: the render the commit asks for has not happened
+     * yet, so the scale would still be on the page when the press is answered.
+     */
+    const settleBeforeMeasuring = () => {
+      if (!transient.active) return;
+      endTransient();
+      transient.settle();
+    };
 
     stage.addEventListener("wheel", onWheel, { passive: false });
     stage.addEventListener("gesturestart", onGestureStart as EventListener, { passive: false });
     stage.addEventListener("gesturechange", onGestureChange as EventListener, { passive: false });
     stage.addEventListener("gestureend", onGestureEnd as EventListener, { passive: false });
+    stage.addEventListener("pointerdown", settleBeforeMeasuring, { capture: true });
+    window.addEventListener("blur", settleBeforeMeasuring);
     document.addEventListener("gesturestart", preventGesture, { passive: false });
     document.addEventListener("gesturechange", preventGesture, { passive: false });
 
     return () => {
       observer.disconnect();
+      clearSettleTimer();
+      // A scale left on a column that is about to be discarded is harmless, but the
+      // one that is not — a viewer keeping its column while this effect re-runs —
+      // would be drawn at a zoom nothing else knows about.
+      transient.abort();
+      gestureActive.current = false;
       stage.removeEventListener("wheel", onWheel);
       stage.removeEventListener("gesturestart", onGestureStart as EventListener);
       stage.removeEventListener("gesturechange", onGestureChange as EventListener);
       stage.removeEventListener("gestureend", onGestureEnd as EventListener);
+      stage.removeEventListener("pointerdown", settleBeforeMeasuring, { capture: true });
+      window.removeEventListener("blur", settleBeforeMeasuring);
       document.removeEventListener("gesturestart", preventGesture);
       document.removeEventListener("gesturechange", preventGesture);
     };
-  }, [applyZoom, cursorRef, stageRef, zoomRef]);
+  }, [applyZoom, captureZoomAnchor, cursorRef, stageRef, transient, zoomRef]);
 
   return { size };
 }

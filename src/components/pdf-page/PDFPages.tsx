@@ -17,7 +17,7 @@
  * zoom tick rewrites a variable instead of re-rendering every page in the
  * document.
  */
-import { useEffect, useMemo, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { PdfPageView } from "./PdfPageView";
 import { EmptyDocument } from "../stage/EmptyDocument";
 import type { LoadedPdf, PdfLinkActions } from "../../pdf";
@@ -34,18 +34,42 @@ import { selectActiveHit, selectSearchHits } from "../../store/slices/searchSlic
 /**
  * How long the zoom has to sit still before every page canvas is redrawn at it.
  *
- * A pinch would otherwise start a render per tick and throw most of them away; the
- * pages' *boxes* follow the zoom immediately (CSS), only the bitmaps wait.
+ * A live pinch never reaches this component any more — a gesture draws itself as a
+ * transform on the column and commits once, at the end (`createTransientZoom`) — so
+ * what this delay now absorbs is a held `⌘` + `+`, which is one commit per key
+ * repeat. Short, because the reader is looking at a stretched bitmap until the
+ * redraw lands; and capped, because a key held for a second would otherwise
+ * postpone the redraw for the whole second.
  */
-const RENDER_ZOOM_DEBOUNCE_MS = 140;
+const RENDER_ZOOM_DEBOUNCE_MS = 90;
+const RENDER_ZOOM_MAX_WAIT_MS = 260;
 
-/** A value that follows another after it has been still for `delay` ms. */
-function useDebouncedValue<T>(value: T, delay: number): T {
+/**
+ * A value that follows another after it has been still for `delay` ms, but never
+ * later than `maxWait` after it started moving.
+ */
+function useDebouncedValue<T>(value: T, delay: number, maxWait: number): T {
   const [settled, setSettled] = useState(value);
+  /** When the value now waiting began to wait; `null` when nothing is waiting. */
+  const waitingSince = useRef<number | null>(null);
+
   useEffect(() => {
-    const id = window.setTimeout(() => setSettled(value), delay);
+    if (Object.is(value, settled)) {
+      waitingSince.current = null;
+      return;
+    }
+    if (waitingSince.current === null) waitingSince.current = performance.now();
+    const waited = performance.now() - waitingSince.current;
+    const id = window.setTimeout(
+      () => {
+        waitingSince.current = null;
+        setSettled(value);
+      },
+      Math.max(0, Math.min(delay, maxWait - waited)),
+    );
     return () => window.clearTimeout(id);
-  }, [value, delay]);
+  }, [value, delay, maxWait, settled]);
+
   return settled;
 }
 
@@ -110,7 +134,7 @@ export function PDFPages({
 }: PagesColumnProps) {
   const zoom = useAppSelector(selectZoom);
   const layout = useAppSelector(selectPageLayout);
-  const renderZoom = useDebouncedValue(zoom, RENDER_ZOOM_DEBOUNCE_MS);
+  const renderZoom = useDebouncedValue(zoom, RENDER_ZOOM_DEBOUNCE_MS, RENDER_ZOOM_MAX_WAIT_MS);
   const activeHit = useAppSelector(selectActiveHit);
   const searchHits = useAppSelector(selectSearchHits);
 
