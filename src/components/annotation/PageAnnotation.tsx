@@ -30,6 +30,7 @@ import { replaceImageWidth } from "../../markdown/noteImages";
 import { clearNoteReferenceWidth, replaceNoteReferenceWidth } from "../../noteReference";
 import {
   ANNOTATION_WIDTH_MIN_PT,
+  annotationDotPt,
   annotationFontPt,
   annotationLinePt,
   annotationPageBoxes,
@@ -224,7 +225,10 @@ export const PageAnnotationView = memo(function PageAnnotationView({
       style={{
         ["--ann-x" as string]: String(annotation.x),
         ["--ann-y" as string]: String(annotation.y),
+        // The handle's box and the mark drawn in it are two sizes: a press lands in
+        // the one the layout gives a pin, and the paper shows the smaller dot inside it.
         ["--ann-pin" as string]: String(size),
+        ["--ann-dot" as string]: String(annotationDotPt(size)),
         ["--ann-card-left" as string]: String(card?.left ?? 0),
         ["--ann-card-top" as string]: String(card?.top ?? 0),
         ["--ann-card-w" as string]: String(draftWidth ?? card?.width ?? 0),

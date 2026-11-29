@@ -8,6 +8,10 @@
  * The last two draw into a canvas, and this module is the maths both of them use,
  * so a pin lands on the same spot in the app and in the file.
  *
+ * A pin is a **dot in a box**. The box is the handle — what a press lands in, what a
+ * drag holds, what a hit test reads — and the dot is the mark on the paper, smaller
+ * than the box and centred in it, so the page's words read through the corners.
+ *
  * Kept free of the DOM and of React for the same reason `stripHighlight` is: the
  * awkward parts — a band that crops the pin away, text that has to wrap inside a
  * card, a bubble that would open off the page — are answers this module gives,
@@ -38,8 +42,38 @@ export type PageAnnotation = {
   text: string;
 };
 
-/** The pin's square side, in PDF points. Scales with the page, like a mark does. */
+/**
+ * The pin's box side, in PDF points. Scales with the page, like a mark does.
+ *
+ * This is the **handle**, not the mark: a press lands anywhere in this square, a drag
+ * holds it, and a hit test reads it (`annotationAtPoint`). What the page shows is a
+ * smaller circle centred in it (`annotationDotPt`), so the mark can shrink without the
+ * target shrinking with it.
+ */
 export const ANNOTATION_PIN_PT = 12;
+
+/**
+ * The dot's diameter, as a share of the pin's box.
+ *
+ * A pin has two sizes, and they answer different questions. The box is how big a thing
+ * it is to the pointer — it stays at `ANNOTATION_PIN_PT` whatever the mark looks like.
+ * The dot is how big a thing it is to the eye: half the box, which is a mark that stands
+ * on the page without competing with the words around it. A filled square of the full
+ * box hid the letters it was pinned beside, and on a dense page those letters are the
+ * page the note is about.
+ */
+export const ANNOTATION_DOT_RATIO = 0.5;
+
+/**
+ * The dot's diameter for a pin box of `pinPt`, in the same unit.
+ *
+ * Used by every surface that draws a pin — the page's own DOM mark, a note card's
+ * preview and the picture in the exported HTML — so all three agree on the mark's size
+ * exactly as they agree on the box's.
+ */
+export function annotationDotPt(pinPt: number): number {
+  return Math.max(0, pinPt) * ANNOTATION_DOT_RATIO;
+}
 
 /** How wide a pin's content starts, in PDF points. */
 export const ANNOTATION_WIDTH_DEFAULT_PT = 150;
@@ -134,7 +168,10 @@ const CHARACTER_WIDTH_RATIO = 0.55;
 
 /** A pin and its content, in PDF points: the layout the page places by. */
 export type PageAnnotationBoxes = {
-  /** The pin's side, in points. Its top-left corner is the stored point. */
+  /**
+   * The pin's box side, in points: the handle a press lands in. Its top-left corner is
+   * the stored point, and the dot is drawn centred in it (`annotationDotPt`).
+   */
   size: number;
   /**
    * The content, relative to the pin's corner: to its right, its first line level
@@ -149,7 +186,7 @@ export type PageAnnotationBoxes = {
 /** A pin's box and its text card, in the same pixel space as the canvas. */
 export type AnnotationMark = {
   id: number;
-  /** The square head of the pin. */
+  /** The pin's box: the handle, with the mark centred in it. */
   pin: HighlightBox;
   /** The card holding the text, already placed on the page. */
   card: HighlightBox;
@@ -483,13 +520,11 @@ export function paintAnnotationsOnPage(
 
 function drawPin(context: CanvasRenderingContext2D, mark: AnnotationMark): void {
   const { pin } = mark;
-  const radius = Math.max(1.5, pin.width * 0.28);
+  // A picture has no pointer, so only the mark is painted — but it is the same mark the
+  // page draws: a circle centred in the handle's box, not the box itself.
+  const radius = annotationDotPt(pin.width) / 2;
   context.beginPath();
-  if (typeof context.roundRect === "function") {
-    context.roundRect(pin.left, pin.top, pin.width, pin.height, radius);
-  } else {
-    context.rect(pin.left, pin.top, pin.width, pin.height);
-  }
+  context.arc(pin.left + pin.width / 2, pin.top + pin.height / 2, radius, 0, Math.PI * 2);
   context.fillStyle = ANNOTATION_INK;
   context.fill();
 }

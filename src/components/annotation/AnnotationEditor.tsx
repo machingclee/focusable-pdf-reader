@@ -3,7 +3,18 @@
  *
  * What it holds is markdown, the same writing a note holds: the content beside the
  * pin is rendered by the note card's pipeline, so a heading, a list or a
- * `[note:<id>]` written here appears as that on the page.
+ * `[note:<id>]` written here appears as that on the page. So the field is the app's
+ * markdown editor — the pane a note is written in, `AnnotationCodeEditor`, worn dark
+ * because this box is chrome standing over the page rather than paper lying on it.
+ * What is written here can be marked up as it is written there: a selection wrapped in
+ * `*` or backticks, a picture pasted in, the native IME path. Retyping markdown into a
+ * plain field, blind to its own markup, is the one thing a pin's writing should not be.
+ *
+ * The box opens on a few lines and grows with the writing, up to the room the window
+ * leaves below it (`annotationDraftBox.ts`). It is measured **once**, at the press that
+ * placed it: a box that moved its own top edge as lines were added would be a box
+ * sliding out from under the reader's hand, so what changes with the writing is its
+ * bottom.
  *
  * It is opened by a click on empty paper with the annotation tool armed, and by that
  * alone. A pin that already exists is *changed* rather than written: double-clicking
@@ -18,12 +29,31 @@
  * window's edge, and dismissed by a press outside it or by Escape.
  *
  * Escape is answered by `App`, not here: the key handler that owns the page's own
- * Escape layers runs before this box is reached, and two handlers cancelling the
- * same draft would be one too many. Enter saves and Shift+Enter breaks the line,
- * which is the shape a one-to-three line note wants.
+ * Escape layers runs before this box is reached (and in the capture phase, ahead of
+ * Monaco), and two handlers cancelling the same draft would be one too many. `⌘↵` /
+ * `Ctrl+↵` and `⌘S` / `Ctrl+S` save, as on every markdown surface in the app — Enter
+ * cannot, because Enter is how a markdown line is started.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import {
+  ANNOTATION_DRAFT_FONT_PX,
+  annotationDraftFloor,
+  annotationDraftHeight,
+} from "../../annotationDraftBox";
+import { useMarkdownShortcuts } from "../../markdown/useMarkdownShortcuts";
+import { SHORTCUT } from "../../shortcutHints";
+
+/**
+ * The pane itself, in its own chunk: Monaco has no business in the bundle of a viewer
+ * that may never pin anything. It is the same module a pin's in-place editor loads, so
+ * a reader who has opened one already has the other.
+ */
+const AnnotationCodeEditor = lazy(() =>
+  import("./AnnotationCodeEditor").then((module) => ({
+    default: module.AnnotationCodeEditor,
+  })),
+);
 
 /** How far the box keeps from the window's edge, in CSS px. */
 const EDGE_PX = 8;
@@ -58,32 +88,89 @@ export function AnnotationEditor({
   onCancel,
 }: AnnotationEditorProps) {
   const boxRef = useRef<HTMLDivElement | null>(null);
-  const fieldRef = useRef<HTMLTextAreaElement | null>(null);
+  /** The clipped frame around the pane: this is the height the text needs. */
+  const frameRef = useRef<HTMLDivElement | null>(null);
   const [draft, setDraft] = useState(text);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const [position, setPosition] = useState({ left: x + ANCHOR_OFFSET_PX, top: y + ANCHOR_OFFSET_PX });
+  /**
+   * The measurements the height rules are read against: the text's own height as last
+   * reported, and the room the window leaves below the box. Both are refs because the
+   * height arrives from a Monaco callback that must read the current numbers without
+   * being rebuilt, and because neither may cause a render: a state write per line
+   * re-rendered the box and the pane with it.
+   */
+  const measured = useRef({ content: 0, room: 0 });
+  const savingRef = useRef(saving);
+  savingRef.current = saving;
 
-  // The pin was placed, the box is where the pointer is: the caret belongs in it
-  // without a second click, and the text it already holds is ready to be replaced.
-  useEffect(() => {
-    const field = fieldRef.current;
-    if (!field) return;
-    field.focus();
-    field.setSelectionRange(field.value.length, field.value.length);
+  /**
+   * The height the frame needs for `contentHeight`, written straight onto the element.
+   *
+   * The pane inside is given the frame's own height, so the frame growing is the editor
+   * growing — no relayout of Monaco's model, and no state to re-render the pane with.
+   */
+  const applyHeight = useCallback((contentHeight: number) => {
+    const frame = frameRef.current;
+    if (!frame) return;
+    measured.current.content = contentHeight;
+    const next = annotationDraftHeight(
+      contentHeight,
+      ANNOTATION_DRAFT_FONT_PX,
+      measured.current.room,
+    );
+    // Sub-pixel reports would still cost a layout; only a real change is worth one.
+    if (Math.abs(frame.getBoundingClientRect().height - next) < 0.5) return;
+    frame.style.height = `${next}px`;
   }, []);
 
+  /**
+   * Place the box, and decide how far it may grow, from the press that opened it.
+   *
+   * The frame is put back on its floor first, so the room left below the box is a
+   * function of where the window is and not of what has been typed since: a long
+   * first sentence must not shrink the space the sentence after it is written in.
+   */
   useLayoutEffect(() => {
     const box = boxRef.current;
     if (!box) return;
+    const frame = frameRef.current;
+    const floor = annotationDraftFloor(ANNOTATION_DRAFT_FONT_PX);
+    if (frame) frame.style.height = `${floor}px`;
+
     const rect = box.getBoundingClientRect();
     const left = Math.min(x + ANCHOR_OFFSET_PX, window.innerWidth - rect.width - EDGE_PX);
     const top = Math.min(y + ANCHOR_OFFSET_PX, window.innerHeight - rect.height - EDGE_PX);
     // Above and left of the pointer when the window has no room below and right:
     // a box with half of itself outside the window cannot be written in.
-    setPosition({
-      left: Math.max(EDGE_PX, left < EDGE_PX ? x - rect.width - ANCHOR_OFFSET_PX : left),
-      top: Math.max(EDGE_PX, top < EDGE_PX ? y - rect.height - ANCHOR_OFFSET_PX : top),
-    });
-  }, [x, y]);
+    const placedLeft = Math.max(EDGE_PX, left < EDGE_PX ? x - rect.width - ANCHOR_OFFSET_PX : left);
+    const placedTop = Math.max(EDGE_PX, top < EDGE_PX ? y - rect.height - ANCHOR_OFFSET_PX : top);
+    setPosition({ left: placedLeft, top: placedTop });
+
+    // Everything about the box that is not the frame: the header, the footer, the hint
+    // and the padding around them. The frame may have all the rest of the window.
+    const chrome = rect.height - (frame?.getBoundingClientRect().height ?? 0);
+    measured.current.room = window.innerHeight - placedTop - EDGE_PX - chrome;
+    applyHeight(measured.current.content);
+  }, [applyHeight, x, y]);
+
+  /**
+   * Write the draft, unless there is nothing to write.
+   *
+   * A pin with no words is a mark with nothing to read, so an empty draft is refused
+   * rather than stored, and the box stays open on it.
+   */
+  const commit = useCallback(() => {
+    if (savingRef.current) return;
+    const value = draftRef.current.trim();
+    if (!value) return;
+    onSave(value);
+  }, [onSave]);
+
+  // Bound at the window: Monaco handles several of these keys itself and stops them
+  // from bubbling, so a handler on the box would never see them.
+  useMarkdownShortcuts({ onSave: commit, onSubmit: commit });
 
   // A press anywhere else puts the box away, the way the other menus are
   // dismissed. The draft goes with it: this box is a note being written on paper,
@@ -117,37 +204,52 @@ export function AnnotationEditor({
         <span className="ann-editor-title">New annotation</span>
         <span className="ann-editor-page">p.{page}</span>
       </header>
-      <textarea
-        ref={fieldRef}
-        className="ann-editor-field"
-        value={draft}
-        rows={3}
-        spellCheck
-        placeholder="Write what this part of the page is about — markdown is fine…"
-        aria-label="Annotation text"
-        onChange={(event) => setDraft(event.target.value)}
-        onKeyDown={(event) => {
-          // Escape belongs to the window's own key handler (see the file comment).
-          if (event.key === "Enter" && !event.shiftKey) {
-            event.preventDefault();
-            if (canSave) onSave(trimmed);
+      <div className="ann-editor-frame" ref={frameRef}>
+        <Suspense
+          fallback={
+            // While Monaco's chunk is on its way the words are still editable: a plain
+            // field in the same type and the same grey, which grows with what is typed
+            // into it. It is the shape a card's editor falls back to as well.
+            <textarea
+              className="ann-editor-field"
+              value={draft}
+              spellCheck
+              aria-label="Annotation text"
+              autoFocus
+              onChange={(event) => {
+                setDraft(event.target.value);
+                applyHeight(event.currentTarget.scrollHeight);
+              }}
+            />
           }
-        }}
-      />
+        >
+          <AnnotationCodeEditor
+            value={draft}
+            fontSize={ANNOTATION_DRAFT_FONT_PX}
+            appearance="chrome"
+            // The name the field it replaced carried, so the swap costs no label.
+            ariaLabel="Annotation text"
+            onChange={setDraft}
+            onContentHeightChange={applyHeight}
+          />
+        </Suspense>
+      </div>
       {error && (
         <p className="ann-editor-error" role="status">
           {error}
         </p>
       )}
       <footer className="ann-editor-foot">
-        <button type="button" className="primary" disabled={!canSave} onClick={() => onSave(trimmed)}>
+        <button type="button" className="primary" disabled={!canSave} onClick={commit}>
           {saving ? "Saving…" : "Save"}
         </button>
         <button type="button" className="ghost" onClick={onCancel}>
           Cancel
         </button>
       </footer>
-      <p className="ann-editor-hint">Enter saves · Shift+Enter breaks the line · Esc cancels</p>
+      <p className="ann-editor-hint">
+        {SHORTCUT.chord(SHORTCUT.mod, "↵")} saves · Enter starts a line · Esc cancels
+      </p>
     </div>,
     document.body,
   );

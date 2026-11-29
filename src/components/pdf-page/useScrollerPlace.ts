@@ -16,7 +16,11 @@
  *   `scrollTo`, and this webview sometimes applies that write without an event.
  *   So the event is listened for *and* the offset is sampled on a short interval;
  *   either one resets the same debounce, and the mark is the offset once it has
- *   sat still.
+ *   sat still. The mark carries the reading band the place was read with as well
+ *   as the offset (`band`), because a step that moved the page and left the band
+ *   behind would arrive at the right page naming the wrong passage — and it carries
+ *   the notes column beside it (`notes`), because a card clicked there is how the
+ *   reader got to that passage, and coming back has to bring the column too.
  *
  * A zoom correction is not a new place: while it rewrites the offset, the sample
  * follows it without recording (`suspendRecording` / `resumeRecordingSoon`).
@@ -29,6 +33,8 @@ import { useAppDispatch } from "../../store/hooks";
 import {
   clearPdfScrollPositions,
   recordPdfScrollPosition,
+  type PdfNotesPlace,
+  type PdfScrollBand,
 } from "../../store/slices/appSlice";
 
 /**
@@ -56,6 +62,22 @@ export type ScrollerPlaceOptions = {
   onPageShown: (page: number) => void;
   /** Re-measure when the page area's shape changes under the pages. */
   relayout: { zoom: number; railOpen: boolean; railWidth: number };
+  /**
+   * The reading band as a mark should remember it, or null when it is not drawn.
+   *
+   * Read when a mark is recorded, not when one is walked to: the band belongs to
+   * the place it was left at. The viewer measures it, because it is the only side
+   * that knows where the band stands.
+   */
+  band: () => PdfScrollBand | null;
+  /**
+   * Where the notes column stood at that place, or null when it was not part of it.
+   *
+   * Read at the same moment, and for the same reason: a place is the page, the band
+   * *and* the column beside it — clicking a card in the column is how a reader moves
+   * from one place to another, and walking back has to bring the column with it.
+   */
+  notes: () => PdfNotesPlace | null;
 };
 
 export type ScrollerPlace = {
@@ -74,6 +96,8 @@ export function useScrollerPlace({
   jumpingToPage,
   onPageShown,
   relayout,
+  band,
+  notes,
 }: ScrollerPlaceOptions): ScrollerPlace {
   const dispatch = useAppDispatch();
   /** Debounce handle for {@link recordPdfScrollPosition}. Cleared on document change. */
@@ -187,14 +211,14 @@ export function useScrollerPlace({
     // often a restored page — and drops the previous document's marks: those
     // offsets belong to a different file.
     dispatch(clearPdfScrollPositions());
-    dispatch(recordPdfScrollPosition(scroller.scrollTop));
+    dispatch(recordPdfScrollPosition({ top: scroller.scrollTop, band: band(), notes: notes() }));
 
     let last = Math.round(scroller.scrollTop);
     const schedule = () => {
       window.clearTimeout(recordTimer.current);
       recordTimer.current = window.setTimeout(() => {
         if (recordingSuspended.current) return;
-        dispatch(recordPdfScrollPosition(scroller.scrollTop));
+        dispatch(recordPdfScrollPosition({ top: scroller.scrollTop, band: band(), notes: notes() }));
       }, PDF_SCROLL_RECORD_MS);
     };
     const note = () => {
@@ -221,7 +245,7 @@ export function useScrollerPlace({
       recordingSuspended.current = false;
       scroller.removeEventListener("scroll", note);
     };
-  }, [dispatch, pdf, scrollerRef]);
+  }, [band, dispatch, notes, pdf, scrollerRef]);
 
   // A stable handle: the corrections that suspend recording list it in their
   // dependencies, and an object rebuilt every render would re-run them.

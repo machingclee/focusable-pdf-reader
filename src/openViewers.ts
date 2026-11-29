@@ -1,17 +1,17 @@
 /**
  * Which window is showing which document.
  *
- * A reference is answered by a *window*: clicking a nested note shows its passage
- * in a viewer of its own rather than moving the window the reader is reading in.
- * A pin's reference is the smaller answer — it scrolls the viewer that already has
- * the document, the clicked window included — but the question this module answers
- * is the same one: which window, if any, has that document?
- * But the app can have several of those windows at once — reference viewers, PDFs
- * opened in a window of their own, and full copies of the app — so "a window of
- * its own" would mean a second window on a document that is already on screen.
- * A click therefore asks this question first: is the note's PDF up in a subwindow
- * already? If it is, that window is told to stand on the note; only when it is
- * not is a window opened.
+ * A click on a passage — a note preview, a nested `[note:id]`, a pin's reference —
+ * is answered by *where its document is*. The window the reader clicked in answers
+ * when it is the one reading that PDF: the passage is shown where they already are
+ * rather than in another window that happens to have the same file. Otherwise the
+ * question this module answers is: which subwindow, if any, has that document?
+ * But the app can have several windows at once — viewer subwindows, PDFs opened in a
+ * window of their own, and full copies of the app — so "a window of its own" would
+ * mean a second window on a document that is already on screen. A click therefore
+ * asks this question first: is the passage's PDF up in a subwindow already? If it is,
+ * that window is told to stand on the passage; only when it is not is a window
+ * opened.
  *
  * The answer cannot come from a window's label. A label is fixed when the window
  * is made, while the document a window shows changes as the reader opens files,

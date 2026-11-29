@@ -71,6 +71,16 @@ export type ScrollAnchorOptions = {
   pan: RefObject<PanPoint>;
   /** Put that offset on the page column. */
   applyPan: (next: PanPoint) => void;
+  /**
+   * Until when the scroll belongs to a page restore (epoch ms; `0` when it does not).
+   *
+   * The rescale that follows an open runs while the restore is putting the reader on
+   * a passage, and holding the place the page had *before* that would undo it — the
+   * reader was on page one a moment ago, which is where the open began. While the
+   * hold is live the corrections stand down: the restore is the authority on where
+   * the reader is, and it re-aligns the strip itself after the rescale.
+   */
+  restoreHoldUntil: RefObject<number>;
   /** Run after a zoom, and after a layout change. */
   trigger: { zoom: number; layout: PageLayout };
 };
@@ -84,6 +94,7 @@ export function useScrollAnchor({
   settleScrollTop,
   pan,
   applyPan,
+  restoreHoldUntil,
   trigger,
 }: ScrollAnchorOptions): void {
   // Through a ref: the correction belongs to the change that asked for it, and a
@@ -96,6 +107,12 @@ export function useScrollAnchor({
     layoutZoomRef.current = false;
     const anchor = zoomAnchorRef.current;
     const scroller = scrollerRef.current;
+    // A restore is putting the reader somewhere: the place this correction captured
+    // belongs to the page it is leaving, and holding it would undo the jump.
+    if (performance.now() < restoreHoldUntil.current) {
+      zoomAnchorRef.current = null;
+      return;
+    }
     if (!anchor || !scroller) return;
     zoomAnchorRef.current = null;
     const page = scroller.querySelector<HTMLElement>(`[data-page="${anchor.page}"]`);
@@ -141,22 +158,40 @@ export function useScrollAnchor({
     const nudge = settledTop < maxTop - PAINT_NUDGE_PX ? PAINT_NUDGE_PX : -PAINT_NUDGE_PX;
     window.requestAnimationFrame(() => {
       if (!scroller.isConnected) return;
+      // Someone else has moved the scroller since the correction measured it — a
+      // saved strip being parked, a search hit, the reader's own wheel — and that
+      // offset is the place now. The nudge exists to make the webview repaint, not
+      // to move the reader, so it must not write over a scroll that landed in the
+      // frame between: it used to, and undid the very jump it repainted for.
+      if (Math.abs(scroller.scrollTop - settledTop) > 1) return;
       scroller.scrollLeft = settledLeft;
       scroller.scrollTop = settledTop + nudge;
       window.requestAnimationFrame(() => {
         if (!scroller.isConnected) return;
-        // The reader took over in between: this is their offset now.
+        // The same, one frame later: the reader took over in between.
         if (Math.abs(scroller.scrollTop - (settledTop + nudge)) > 1) return;
         scroller.scrollLeft = settledLeft;
         scroller.scrollTop = settledTop;
       });
     });
-  }, [applyPan, layoutZoomRef, pan, scrollerPlace, scrollerRef, trigger.zoom, zoomAnchorRef]);
+  }, [
+    applyPan,
+    layoutZoomRef,
+    pan,
+    restoreHoldUntil,
+    scrollerPlace,
+    scrollerRef,
+    trigger.zoom,
+    zoomAnchorRef,
+  ]);
 
   useLayoutEffect(() => {
     const anchor = layoutAnchorRef.current;
     if (!anchor) return;
     layoutAnchorRef.current = null;
+    // The same stand-down a zoom gives a restore: a choice of layout must not undo
+    // the place the reader was just put on.
+    if (performance.now() < restoreHoldUntil.current) return;
     const scroller = scrollerRef.current;
     const node = scroller?.querySelector<HTMLElement>(`[data-page="${anchor.page}"]`);
     if (!scroller || !node) return;
@@ -180,5 +215,5 @@ export function useScrollAnchor({
     }
     settleLatest.current(scroller.scrollTop);
     scrollerPlace.resumeRecordingSoon();
-  }, [layoutAnchorRef, scrollerPlace, scrollerRef, trigger.layout]);
+  }, [layoutAnchorRef, restoreHoldUntil, scrollerPlace, scrollerRef, trigger.layout]);
 }

@@ -9,9 +9,9 @@
  *
  * - **out** — the snapshot, whenever it changes and again when the window says it
  *   has just mounted (it missed the last one);
- * - **in** — a card clicked in the other window asks this one to stand the band on
- *   its strip; the column confirms it has placed a card, and that confirmation is
- *   what clears the "show this one" request;
+ * - **in** — a card clicked in the other window asks this one to show that strip,
+ *   which it shows in itself when it has the note's PDF; the column confirms it has
+ *   placed a card, and that confirmation is what clears the "show this one" request;
  * - **in, app-wide** — another window wrote something. It does not say what, and
  *   it does not have to: every tag type goes stale and RTK Query refetches what
  *   this window is showing. A window's own announcement is skipped, because the
@@ -42,8 +42,11 @@ export type NotesWindowBridgeOptions = {
   detached: boolean;
   /** What the other window needs to know about this one, as it stands now. */
   context: NotesContext;
-  /** Stand the band on this strip — press happened in the other window. */
-  parkStrip: (strip: Note) => void;
+  /**
+   * Show this strip — the press happened in the other window, which is the column of
+   * *this* viewer's document, so the passage is shown here.
+   */
+  openNote: (filePath: string, strip: Note) => void;
   /** The other window has placed the card it was asked for. */
   clearReveal: () => void;
   /** The other window has put the caret in the card a save asked for. */
@@ -64,7 +67,7 @@ export type NotesWindowBridgeOptions = {
 export function useNotesWindowBridge({
   detached,
   context,
-  parkStrip,
+  openNote,
   clearReveal,
   clearPendingEdit,
   revealNote,
@@ -77,8 +80,8 @@ export function useNotesWindowBridge({
   /** The handlers below outlive any one render, so they read the newest values. */
   const latestContext = useRef(context);
   latestContext.current = context;
-  const latestParkStrip = useRef(parkStrip);
-  latestParkStrip.current = parkStrip;
+  const latestOpenNote = useRef(openNote);
+  latestOpenNote.current = openNote;
   const latestRevealNote = useRef(revealNote);
   latestRevealNote.current = revealNote;
   const latestRevealAnnotation = useRef(revealAnnotation);
@@ -103,8 +106,8 @@ export function useNotesWindowBridge({
 
   useEffect(
     () =>
-      subscribe<OpenStripRequest>(NotesEvent.OpenStrip, ({ strip }) => {
-        latestParkStrip.current(strip);
+      subscribe<OpenStripRequest>(NotesEvent.OpenStrip, ({ filePath, strip }) => {
+        latestOpenNote.current(filePath, strip);
         // The band follows the card, but this window does not come forward with
         // it: the press happened in the popped-out column, and raising this one
         // would take the caret out of the note the reader just clicked. They see

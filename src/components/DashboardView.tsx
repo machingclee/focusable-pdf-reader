@@ -68,14 +68,22 @@ export type DashboardViewProps = {
   onOpenDocumentInNewWindow?: (document: PdfDocumentListItem) => void;
   /** The row is gone. The viewer resolves its path and closes the PDF when the file is gone. */
   onDocumentDeleted?: (document: PdfDocumentListItem) => void;
-  /** Open this strip in the viewer. */
+  /**
+   * A note's preview was clicked: show it where its document is.
+   *
+   * The document is named too, because this tab lists a document's strips without
+   * opening it. A note of the PDF already on screen here is shown in this window —
+   * the PDF view comes up standing on that strip — and a note of any other document
+   * is shown in the subwindow that has it, or in one opened for it
+   * (`showPassageInViewer` in `windowBridge.ts`).
+   */
   onOpenStrip: (document: PdfDocumentListItem, strip: Note) => void;
   /**
    * A `[note:<id>]` reference was clicked inside a note: show that note.
    *
-   * It is the same request whichever view it comes from — open the note in a
-   * "Notes of this PDF" window for its document, with the card marked — so this
-   * tab only passes it on, the way the cards' own list does.
+   * It is the same request a note's preview makes — the note shown where its document
+   * is, standing on that strip — so this tab only passes it on, the way the cards'
+   * own list does.
    */
   onRevealNote?: (strip: NoteWithDocument) => void;
   /** A `[annotation:<id>]` reference was clicked: show that pin's PDF. */

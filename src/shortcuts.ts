@@ -55,3 +55,36 @@ export function scrollHistoryShortcut(event: ShortcutKey): -1 | 1 | null {
   if (event.code === "ArrowRight") return 1;
   return null;
 }
+
+/** Which of the viewer's surfaces a press started in. */
+export type PressSurface = "page" | "notes" | "dialog" | "log";
+
+/**
+ * Where a press started, as the page's own chords care about it.
+ *
+ * The viewer's columns are told apart by the class their container carries
+ * (`.doc-notes` is the docked column, `.notes` the Dashboard's pane), the
+ * markdown popup by `.note-backdrop`, and the event log by its own panel. A press
+ * on the page — or on anything outside those — started on the paper.
+ */
+export function pressSurface(target: Element | null): PressSurface {
+  if (!target) return "page";
+  if (target.closest(".note-backdrop")) return "dialog";
+  if (target.closest(".event-log-panel")) return "log";
+  if (target.closest(".doc-notes, .notes")) return "notes";
+  return "page";
+}
+
+/**
+ * Whether a surface keeps ⌥← / ⌥→ for itself.
+ *
+ * The notes surfaces do **not**: a card clicked in the column leaves the reader
+ * standing there — the page it just moved is the one in front of the window — so
+ * walking back through the page's places has to work without clicking the paper
+ * first. The markdown popup is modal over the page, and the event log is a column
+ * watched while the page is used: both keep their own keyboards, as they do for
+ * every other viewer key.
+ */
+export function surfaceKeepsScrollHistory(surface: PressSurface): boolean {
+  return surface === "dialog" || surface === "log";
+}

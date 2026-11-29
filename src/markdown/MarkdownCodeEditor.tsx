@@ -85,6 +85,14 @@ export type MarkdownCodeEditorProps = {
    * opened, which is exactly the jump the inline editor exists to avoid.
    */
   lineHeight?: number;
+  /**
+   * What a screen reader calls this field.
+   *
+   * Absent, Monaco's own name stands ("Editor content"), which says nothing about what
+   * is being written. A pane that replaced a labelled field — an annotation's, say —
+   * passes the name that field had, so the swap does not cost the reader the label.
+   */
+  ariaLabel?: string;
 };
 
 export function MarkdownCodeEditor({
@@ -100,6 +108,7 @@ export function MarkdownCodeEditor({
   onContentHeightChange,
   padding = 16,
   lineHeight,
+  ariaLabel,
 }: MarkdownCodeEditorProps) {
   // Stable ref so the onMount callback (which captures once) always calls the
   // latest handler.
@@ -206,8 +215,9 @@ export function MarkdownCodeEditor({
       // CJK IME composition (e.g. 倉頡) is handled natively by the browser —
       // prevents the double-text duplication bug.
       accessibilitySupport: "off",
+      ariaLabel,
     }),
-    [fontSize, lineHeight, padding],
+    [fontSize, lineHeight, padding, ariaLabel],
   );
 
   return (

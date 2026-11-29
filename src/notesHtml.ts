@@ -904,6 +904,19 @@ const EXPORT_CSS = `    :root {
     .strip-writing.markdown-body :is(p, ul, ol, dl, blockquote, table, pre) { margin: 0.45em 0; }
     .strip-writing.markdown-body .katex { font-size: 1em; }
     .strip-writing.markdown-body .katex-display { margin: 0.4em 0; }
+    /* The first line of the writing is the row the pin is level with: the card's top
+       is where that line's box starts (annotationPageBoxes), so nothing may be added
+       above it. The rhythm rules above are two classes and an element, which beat the
+       plain .markdown-body > :first-child reset further down the sheet — a p opening
+       the writing kept its 0.45em and dropped the words below the pin, leaving the
+       mark floating above its own text in the exported page. Naming the writing here
+       outranks them (three classes), and standing last wins the tie with the display
+       math's own margin; headings and lists are covered too, which the app's preview
+       resets the same way (notes-shot-annotation .notes-card-markdown > :first-child).
+       The last child is reset for the same round-trip: it is the writing's own depth
+       that decides how far the figure grows under the picture. */
+    .strip-writing.markdown-body > :first-child { margin-top: 0; }
+    .strip-writing.markdown-body > :last-child { margin-bottom: 0; }
     /* The picture stays page-white. Everything under it is the note, and it sits
        on the same paper-green the strip list paints its cards with. The green
        runs to the card's edges: a chip inside the white padding would read as a

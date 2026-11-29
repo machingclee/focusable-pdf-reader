@@ -22,7 +22,12 @@ export type ViewerCommands = {
   openRecent: (path: string, name?: string) => void;
   /** Put a page's top at the reading line. */
   goToPage: (page: number) => void;
-  /** Walk the recorded scroll marks, back or forward. */
+  /**
+   * Walk the recorded reading places, back or forward.
+   *
+   * A place is the page's offset, the band it was read with and the notes column's
+   * own scroll, so a step moves all three (`PdfScrollMark`).
+   */
   stepScrollHistory: (direction: -1 | 1) => void;
   /**
    * Single / Two Pages. The viewer measures the reader's place first, so the
@@ -37,10 +42,17 @@ export type ViewerCommands = {
   toggleHighlightPen: (brushPt?: number | null) => void;
   /** Raise the notes column — or, popped out, raise that window. */
   toggleNotesPanel: () => void;
-  /** Put the find bar up and focus it. */
+  /** Open the find bar and focus it. */
   openSearch: () => void;
-  /** Stand the band on a saved strip — a card clicked in the notes column. */
-  parkStrip: (strip: Note) => void;
+  /**
+   * A note's page picture was clicked: show that strip.
+   *
+   * `filePath` is the document the note belongs to — the column names its own, the
+   * Dashboard names the row it is listing, which is not necessarily the document on
+   * screen. Where the note is shown follows from that: this window when it already
+   * has that document, otherwise a viewer window on it (`showPassageInViewer`).
+   */
+  openNote: (filePath: string, strip: Note) => void;
   /** A `[note:<id>]` reference was clicked: show that note's document. */
   revealNote: (note: NoteWithDocument) => void;
   /** A `[annotation:<id>]` reference was clicked: scroll onto that pin. */

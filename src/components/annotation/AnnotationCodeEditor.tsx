@@ -1,55 +1,81 @@
 /**
- * A pin's writing in a Monaco pane that paints no surface of its own.
+ * A pin's markdown in a Monaco pane: the lazy half of both annotation editors.
  *
- * This is the lazy half of the inline annotation editor (`AnnotationInlineEditor`):
- * the shell around it is small and is in the app's own bundle, while Monaco is a
- * megabyte of editor that only has to arrive the first time a reader double-clicks a
- * pin. `MarkdownCodeEditor` is the same pane the note card and the popup use — same
- * markdown language, same behaviours, same native IME path — so a pin and a note are
- * edited by the same tool.
+ * Two boxes write a pin with the same tools, and this is the tools — the note card and
+ * the popup's pane (`MarkdownCodeEditor`), which is the same markdown language, the same
+ * behaviours (a selection wrapped in `*` or a backtick, a pasted picture, the native IME
+ * path) and the same keybindings. A pin is written by the editor a note is written by,
+ * which is why this module exists at all rather than a field per box.
  *
- * Two things differ from the card's pane, both because this one stands on a page:
+ * Where the two boxes differ is the surface under the pane, and that is all
+ * `appearance` says:
  *
- * - the theme paints no background at all (`ANNOTATION_EDITOR_THEME`): the white sheet
- *   the reader types on belongs to the box around the pane (`App.css`), so it keeps
- *   the box's rounded corners and ring, and a second surface inside the pane would
- *   only paint over them;
- * - there is almost no padding (`padding`), because the first line has to land where
- *   the writing's first line was instead of being pushed down inside a field.
+ * - `"paper"` — a pin being changed **where it stands** (`AnnotationInlineEditor`). The
+ *   pane paints no background at all (`ANNOTATION_EDITOR_THEME`): the white sheet the
+ *   reader types on belongs to the box around the pane (`App.css`), so it keeps the
+ *   box's rounded corners and ring, and a second surface inside the pane would only
+ *   paint over them. There is almost no padding either, because the first line has to
+ *   land where the writing's first line was instead of being pushed down inside a
+ *   field, and the leading is the page's.
+ * - `"chrome"` — the box a **new** pin is written in (`AnnotationEditor`). That box is
+ *   part of the window rather than of the page, so its pane wears the popup's own dark
+ *   scheme (`EDITOR_THEME`) and a field's padding and leading: there is no writing to
+ *   keep in place under it, and the box's surface is the app's, not paper.
  *
- * The height is the shell's business: Monaco is given the full room the page has
- * below the pin and the shell clips it to the height the text needs, so a new line
- * never re-lays-out the editor (see `AnnotationInlineEditor`).
+ * The height is the shell's business, in both cases. On the page, Monaco is given the
+ * whole room below the pin and the shell clips it to the height the text needs, so a new
+ * line never re-lays-out the editor (`AnnotationInlineEditor`). In the box, the frame
+ * follows the text directly (`annotationDraftBox.ts`).
  */
 import { useRef } from "react";
 import { MarkdownCodeEditor } from "../../markdown/MarkdownCodeEditor";
 import {
   ANNOTATION_EDITOR_THEME,
   ANNOTATION_EDITOR_THEME_PRIORITY,
+  EDITOR_THEME,
   type MonacoEditor,
 } from "../../markdown/monaco";
 import { annotationEditorLineHeight } from "../../annotationEditorBox";
+import { annotationDraftLineHeight } from "../../annotationDraftBox";
 // The pane's own styles (`.md-editor-pane`, Monaco's font stack and scrollbars),
 // imported with the chunk that needs them rather than in the app shell.
 import "../../markdown/markdown.css";
 
 /**
- * The pane's inner padding, in CSS px.
+ * The pane's inner padding on the page, in CSS px.
  *
  * A card's 16px is the room a column wants at its edges; here the pane is standing in
  * for a run of words, so almost none: the first line has to land on the line the
  * writing's first line occupied.
  */
-const PANE_PADDING_PX = 2;
+const PAPER_PADDING_PX = 2;
+
+/** The pane's inner padding in the box a new pin is written in: a field's own. */
+const CHROME_PADDING_PX = 7;
+
+/** Where the pane stands, which is what its surface and its type are read from. */
+export type AnnotationCodeEditorAppearance = "paper" | "chrome";
 
 export type AnnotationCodeEditorProps = {
   /** The markdown being changed. */
   value: string;
-  /** The pane's type, in CSS px — the annotation's own size at the current zoom. */
+  /** The pane's type, in CSS px — the annotation's own size at the current zoom, or the box's own. */
   fontSize: number;
   onChange: (value: string) => void;
   /** The text's own height, reported so the shell can follow it. */
   onContentHeightChange: (height: number) => void;
+  /**
+   * On the page's paper (a pin being changed in place) or in the box a new pin is
+   * written in, which is part of the window's chrome.
+   */
+  appearance?: AnnotationCodeEditorAppearance;
+  /**
+   * What a screen reader calls the field.
+   *
+   * Both shells replace a field that had a name — the page's box a `textarea` labelled
+   * "Annotation text" — so they hand the pane that name rather than Monaco's own.
+   */
+  ariaLabel?: string;
 };
 
 export function AnnotationCodeEditor({
@@ -57,23 +83,33 @@ export function AnnotationCodeEditor({
   fontSize,
   onChange,
   onContentHeightChange,
+  appearance = "paper",
+  ariaLabel,
 }: AnnotationCodeEditorProps) {
   const editorRef = useRef<MonacoEditor | null>(null);
+  const paper = appearance === "paper";
 
   return (
     <MarkdownCodeEditor
       content={value}
       fontSize={fontSize}
-      padding={PANE_PADDING_PX}
-      // The page's own leading, so the words do not respace under the editor.
-      lineHeight={annotationEditorLineHeight(fontSize)}
+      padding={paper ? PAPER_PADDING_PX : CHROME_PADDING_PX}
+      // The page's own leading, so the words do not respace under the editor; the
+      // box's own, because there is no paragraph to match there.
+      lineHeight={
+        paper ? annotationEditorLineHeight(fontSize) : annotationDraftLineHeight(fontSize)
+      }
       editorRef={editorRef}
+      ariaLabel={ariaLabel}
       onChange={onChange}
       onContentHeightChange={onContentHeightChange}
       // The caret belongs where the writing stopped, as in a card.
       caretAtEnd
       autofocus
-      theme={ANNOTATION_EDITOR_THEME}
+      theme={paper ? ANNOTATION_EDITOR_THEME : EDITOR_THEME}
+      // One priority for both: a pin's writing and the box a new pin is written in are
+      // never on screen together (one draft at a time), and both must beat a note card's
+      // green while they are up, and lose to the modal popup above them.
       themePriority={ANNOTATION_EDITOR_THEME_PRIORITY}
     />
   );

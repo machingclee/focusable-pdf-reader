@@ -1432,6 +1432,12 @@ button:disabled {
 
 /* The stroke under the pointer, in the viewport. A transform keeps it with the
    pointer without repainting the page.
+   It is a child of `<body>`, not of the page (`PdfPagePen` portals it there):
+   the page column carries the zoom pan as a `transform`, and a transformed
+   ancestor becomes the containing block for its `position: fixed` descendants —
+   the cursor would then be laid out from the column's corner instead of the
+   window's, one page-origin away from the pointer. The parent box is the reason
+   the offsets below are plain viewport pixels.
    Idle it shows the brush: the colour and the thickness of the mark it will lay
    down, centred on the pointer so that a thicker brush grows both ways instead
    of hanging below the arrow. Once a stroke is being dragged it steps back to
@@ -6291,7 +6297,13 @@ body.is-resizing-note * {
    the hand. Its size comes from the shared layout (`annotationPageBoxes`), in PDF
    points, so it grows with the page like everything else that stands on it. A press
    that does not travel is nothing — the editor is not on the left button — and the
-   right-click still opens the menu. */
+   right-click still opens the menu.
+
+   Two sizes live here, and they answer different questions. This box is the handle:
+   what the pointer lands in, what the drag holds. It keeps the layout's full pin, even
+   though nothing is painted in its corners — a target that shrank with the mark would
+   be harder to grab for no gain, and the hit test (`annotationAtPoint`) reads the same
+   square. The mark is the dot below, centred in it. */
 .page-annotation-pin {
   position: absolute;
   left: 0;
@@ -6301,11 +6313,28 @@ body.is-resizing-note * {
   height: calc(var(--ann-pin) * var(--zoom) * 1px);
   min-width: 8px;
   min-height: 8px;
-  border-radius: 30%;
-  background: #2f6fed;
-  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85);
+  /* The mark paints itself; the handle is felt, not seen. */
+  background: none;
   cursor: grab;
   pointer-events: auto;
+}
+
+/* The mark on the paper: a circle smaller than the handle, centred in it, with the
+   white hairline that keeps it legible over a dense page. Its size is the layout's
+   `annotationDotPt` (`--ann-dot`), so the page, a note's preview and the exported
+   picture all draw the same dot. */
+.page-annotation-pin::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: calc(var(--ann-dot) * var(--zoom) * 1px);
+  height: calc(var(--ann-dot) * var(--zoom) * 1px);
+  min-width: 6px;
+  min-height: 6px;
+  border-radius: 50%;
+  background: #2f6fed;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85);
 }
 
 .page-annotation-pin:active {
@@ -6532,9 +6561,9 @@ body.is-resizing-note * {
   animation: page-annotation-found 1.8s ease-out;
 }
 
-/* A pin with nothing drawn beside it has no writing to light up, so the handle is
-   the whole annotation and it rings by itself. */
-.page-annotation.is-found.is-bare .page-annotation-pin {
+/* A pin with nothing drawn beside it has no writing to light up, so the dot is the
+   whole annotation and it rings by itself. */
+.page-annotation.is-found.is-bare .page-annotation-pin::after {
   animation: page-annotation-found-pin 1.8s ease-out;
 }
 
@@ -6588,7 +6617,7 @@ body.is-resizing-note * {
   cursor: grabbing;
 }
 
-.page-annotation.is-moving .page-annotation-pin {
+.page-annotation.is-moving .page-annotation-pin::after {
   box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85), 0 0 0 1px rgba(47, 111, 237, 0.9);
   outline: 1px dashed rgba(47, 111, 237, 0.9);
   outline-offset: 2px;
@@ -6641,22 +6670,61 @@ body.is-resizing-note * {
   font-variant-numeric: tabular-nums;
 }
 
-.ann-editor-field {
-  width: 100%;
-  padding: 7px 8px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+/* The field is the app's markdown editor, so the box carries its surface and its ring
+   rather than the pane inside: Monaco paints its own colours, and a pane of its own
+   would neither round its corners nor take the focus ring. The grey is the popup
+   editor's `editor.background` (`EDITOR_THEME` in `monaco.ts`), repeated here because
+   the field the chunk falls back to stands on the same colour — the box must not flash
+   from one grey to the other as the editor arrives. The component writes the frame's
+   height; the pane fills it and scrolls inside it.
+
+   The ring is drawn *over* the pane rather than as a border around it, for two reasons.
+   The height the component measures is the editor's own: a border would take two pixels
+   out of the inside of the frame, and the pane — two pixels short — would grow a
+   scrollbar on a box that holds exactly what it says it does. And an inset shadow would
+   be no better: it paints under the element's children, so the pane's own surface would
+   cover it. The overlay costs no layout and sits over the editor's canvas. */
+.ann-editor-frame {
+  position: relative;
+  overflow: hidden;
   border-radius: 6px;
-  background: var(--bg);
+  background: #34343a;
+}
+
+.ann-editor-frame::after {
+  content: "";
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  pointer-events: none;
+}
+
+/* Focus belongs to the field as a whole, whichever half of it — the pane or the field
+   standing in for it — is holding the caret. */
+.ann-editor-frame:focus-within::after {
+  box-shadow: inset 0 0 0 1px rgba(47, 111, 237, 0.75);
+}
+
+/* The field the words fall back to while Monaco's chunk is on its way: the same type
+   and the same corner, standing exactly where the editor will. It paints nothing, so
+   the frame's grey shows through it and the field matches the pane. */
+.ann-editor-field {
+  display: block;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 7px 8px;
+  overflow: hidden;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
   color: var(--text);
   font: inherit;
   font-size: 12.5px;
   line-height: 1.5;
-  resize: vertical;
-}
-
-.ann-editor-field:focus-visible {
-  border-color: rgba(47, 111, 237, 0.75);
-  outline: none;
 }
 
 .ann-editor-error {

@@ -26,9 +26,11 @@ import {
 } from "../../store/slices/documentSlice";
 import {
   pendingEditChanged,
+  selectMarkedStrip,
   selectNotesOpen,
   selectPendingEditId,
   selectRevealStripId,
+  stripMarked,
   stripRevealed,
   toastShown,
 } from "../../store/slices/panelsSlice";
@@ -40,17 +42,32 @@ export type NotesColumnProps = {
   onResizeStart: (event: ReactPointerEvent<HTMLDivElement>) => void;
   /** The panel element, which the resize handler measures. */
   paneRef: React.RefObject<HTMLElement | null>;
+  /**
+   * The notes list's scroller, handed to the viewer.
+   *
+   * A card clicked in this column is a place the reader leaves, and where they were
+   * in the list is part of it: the viewer records the three together and puts them
+   * back together (`useNotesScrollPlace`). The column is a column of the *viewer*,
+   * so the viewer is what keeps the place.
+   */
+  registerListScroller?: (node: HTMLDivElement | null) => void;
 };
 
-export function NotesColumn({ width, onResizeStart, paneRef }: NotesColumnProps) {
+export function NotesColumn({
+  width,
+  onResizeStart,
+  paneRef,
+  registerListScroller,
+}: NotesColumnProps) {
   const dispatch = useAppDispatch();
-  const { parkStrip, revealNote, revealAnnotation, detachNotes } = useViewerCommands();
+  const { openNote, revealNote, revealAnnotation, detachNotes } = useViewerCommands();
   const open = useAppSelector(selectNotesOpen);
   const path = useAppSelector(selectDocumentPath);
   const documentName = useAppSelector(selectDocumentName) ?? "";
   const pageCount = useAppSelector(selectPageCount);
   const pendingEditId = useAppSelector(selectPendingEditId);
   const revealId = useAppSelector(selectRevealStripId);
+  const mark = useAppSelector(selectMarkedStrip);
   // A window of its own must not pop the column out again: it would take over the
   // notes window of the app that opened it. Read once — the request is in this
   // window's query string and never changes.
@@ -81,7 +98,10 @@ export function NotesColumn({ width, onResizeStart, paneRef }: NotesColumnProps)
       filePath={path}
       documentName={documentName}
       pageCount={pageCount}
-      onOpenStrip={parkStrip}
+      // The column is about the document on screen, so a card's page picture takes
+      // the reader there — the opener shows it here because this window has that
+      // PDF, and opens a window when a note somehow belongs to another one.
+      onOpenStrip={(strip) => openNote(path, strip)}
       onRevealNote={revealNote}
       onRevealAnnotation={revealAnnotation}
       onStatus={(message) => dispatch(toastShown(message))}
@@ -89,10 +109,13 @@ export function NotesColumn({ width, onResizeStart, paneRef }: NotesColumnProps)
       onPendingEditHandled={() => dispatch(pendingEditChanged(null))}
       revealId={revealId}
       onRevealHandled={() => dispatch(stripRevealed(null))}
+      mark={mark}
+      onMarkHandled={() => dispatch(stripMarked(null))}
       inNewWindow={inNewWindow}
       // No bridge in the plain web build, so no pop-out there: a second window
       // would have nothing to talk to.
       onDetach={inNewWindow ? undefined : () => detachNotes()}
+      registerListScroller={registerListScroller}
     />
   );
 }

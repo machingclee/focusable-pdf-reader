@@ -321,6 +321,40 @@ describe("buildNotesHtml", () => {
     expect(fonts[0]).toBeCloseTo((fonts[1] as number) * 2, 2);
   });
 
+  test("the writing's first line starts on the pin's row", () => {
+    // A card's top is where the pin's own line begins (`annotationPageBoxes`): the pin
+    // is level with the writing's first line, and the two are one row. So no margin may
+    // stand above that line. The strip's rhythm rule is two classes and an element, and
+    // it used to outrank the plain `.markdown-body > :first-child` reset — a paragraph
+    // opening the writing kept its 0.45em, and the exported page showed the mark
+    // floating above its own text while the app's preview showed them level.
+    const html = buildNotesHtml({
+      ...plain,
+      folders: [
+        folder(1, "Read", [
+          strip(11, 12, "A note.", {
+            annotations: JSON.stringify([{ id: 7, x: 100, y: 20, width: 150, text: "level" }]),
+          }),
+        ]),
+      ],
+      unfiled: [],
+      thumbnails: new Map([[11, "data:image/png;base64,iVBORw0KGgo="]]),
+    });
+    const reset = html.indexOf(".strip-writing.markdown-body > :first-child { margin-top: 0; }");
+    expect(reset).toBeGreaterThan(-1);
+    // The first line is the writing's own top edge, so the bottom one is reset too: how
+    // deep the figure grows under the picture is the writing's depth and nothing else.
+    expect(html).toContain(".strip-writing.markdown-body > :last-child { margin-bottom: 0; }");
+    // Specificity is the whole fix: the reset has to outrank the strip's rhythm rule and
+    // the display math's own margin, and it is the later of the equal ones.
+    expect(reset).toBeGreaterThan(
+      html.indexOf(
+        ".strip-writing.markdown-body :is(p, ul, ol, dl, blockquote, table, pre) { margin: 0.45em 0; }",
+      ),
+    );
+    expect(reset).toBeGreaterThan(html.indexOf(".strip-writing.markdown-body .katex-display"));
+  });
+
   test("a pin the page leaves no room beside stays a pin", () => {
     // The pin is at the page's right edge, where the page leaves no room for a card
     // beside it: the pin is painted, and there is no writing to print under it.

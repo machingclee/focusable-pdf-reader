@@ -17,10 +17,10 @@
  * fetches it like any other host would, and the windows keep each other fresh by
  * forwarding tag invalidations rather than results.
  *
- * Two callbacks go the other way — "put the band on this strip" and "I have shown
- * what you asked for" — so the interaction still reads as if the column were
- * docked: clicking a card parks the strip in the main window, and a badge in the
- * main window brings this window forward.
+ * Two callbacks go the other way — "show this strip" and "I have shown what you
+ * asked for" — so the interaction still reads as if the column were docked: clicking
+ * a card stands the band on that strip in the viewer that owns this column, and a
+ * badge in the main window brings this window forward.
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -49,6 +49,7 @@ import {
   subscribe,
   type CacheStalePayload,
   type NotesContext,
+  type OpenStripRequest,
 } from "./windowBridge";
 
 /** How long after the last move/resize the rectangle is written. */
@@ -130,10 +131,24 @@ export default function DetachedNotesApp() {
     void emitToWindow(owner, NotesEvent.Ready, null);
   }, [owner]);
 
-  /** A card was clicked: the band belongs in the viewer that owns this column. */
-  const onOpenStrip = useCallback((strip: Note) => {
-    void emitToWindow(owner, NotesEvent.OpenStrip, { strip });
-  }, [owner]);
+  /**
+   * A card was clicked: the strip is shown in the viewer that owns this column.
+   *
+   * The viewer is where the PDF is, so the request goes there — the document travels
+   * with it, because where a note is shown depends on which document it belongs to
+   * (`showPassageInViewer`), and this column knows the one it is listing.
+   */
+  const documentPath = context?.document?.filePath ?? null;
+  const onOpenStrip = useCallback(
+    (strip: Note) => {
+      if (!documentPath) return;
+      void emitToWindow(owner, NotesEvent.OpenStrip, {
+        filePath: documentPath,
+        strip,
+      } satisfies OpenStripRequest);
+    },
+    [documentPath, owner],
+  );
 
   /**
    * A `[note:<id>]` reference inside a note names a note, which is shown in a
