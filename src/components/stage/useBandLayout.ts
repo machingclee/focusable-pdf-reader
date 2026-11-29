@@ -132,7 +132,9 @@ export function useBandLayout({
 }: BandLayoutOptions): BandLayout {
   /**
    * Place one badge per saved strip, on the strip's own top edge at the left
-   * of its page.
+   * of its page. The edge is where the mark's box and its line start; the icon
+   * hangs a few pixels inside the passage from there, which is the stylesheet's
+   * drop rather than this pass's.
    */
   const layoutBadges = useCallback(() => {
     const stage = stageRef.current;

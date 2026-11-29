@@ -70,6 +70,13 @@ export type RemarkMarkerVertical = {
  * layer clips the icon away. The mark stays placed while any of the passage is
  * still on screen, so the line remains instead of vanishing with the icon. A
  * mark that has left entirely is omitted.
+ *
+ * The place here is the mark's **box**: its top is the passage's top edge, which
+ * is where the line starts. The icon itself is a few pixels lower, dropped by the
+ * stylesheet (`--remark-face-drop`) because the strip's own top border is painted
+ * inside the hole and would otherwise run across its top. That drop is a constant
+ * against the border's thickness, not against the page, so it is not part of this
+ * calculation and is not scaled by the zoom.
  */
 export function remarkMarkerVertical(
   edge: number,

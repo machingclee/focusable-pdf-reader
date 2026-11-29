@@ -16,6 +16,11 @@
  * sliding out from under the reader's hand, so what changes with the writing is its
  * bottom.
  *
+ * Its type is the **page's**, not the chrome's: `annotationDraftFontPx` gives the size
+ * the pin will be drawn at on this page — 9 pt times the zoom — so the sentence typed
+ * here is the sentence pinned there. The header and the footer around it keep the
+ * window's own 13px, because they are controls rather than writing.
+ *
  * It is opened by a click on empty paper with the annotation tool armed, and by that
  * alone. A pin that already exists is *changed* rather than written: double-clicking
  * it turns its own words into an editor standing on the page
@@ -37,9 +42,9 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  ANNOTATION_DRAFT_FONT_PX,
   annotationDraftFloor,
   annotationDraftHeight,
+  annotationDraftLineHeight,
 } from "../../annotationDraftBox";
 import { useMarkdownShortcuts } from "../../markdown/useMarkdownShortcuts";
 import { SHORTCUT } from "../../shortcutHints";
@@ -67,6 +72,16 @@ export type AnnotationEditorProps = {
   y: number;
   /** The page the pin is on, said in the box so a far-away one is not a mystery. */
   page: number;
+  /**
+   * The type the box writes in, in CSS px: the size the pin will be **drawn** at on
+   * this page (`annotationDraftFontPx`).
+   *
+   * The box is not a document of its own — it is the first look at the writing that
+   * is about to stand on the page — so its type is the page's type, not the chrome's.
+   * A box that typed at its own size made the reader shrink the pin after every save
+   * to undo a jump they never asked for.
+   */
+  fontSize: number;
   /** What the box starts with. */
   text: string;
   /** A write is in flight: the box stays put and says so. */
@@ -81,6 +96,7 @@ export function AnnotationEditor({
   x,
   y,
   page,
+  fontSize,
   text,
   saving,
   error,
@@ -111,19 +127,18 @@ export function AnnotationEditor({
    * The pane inside is given the frame's own height, so the frame growing is the editor
    * growing — no relayout of Monaco's model, and no state to re-render the pane with.
    */
-  const applyHeight = useCallback((contentHeight: number) => {
-    const frame = frameRef.current;
-    if (!frame) return;
-    measured.current.content = contentHeight;
-    const next = annotationDraftHeight(
-      contentHeight,
-      ANNOTATION_DRAFT_FONT_PX,
-      measured.current.room,
-    );
-    // Sub-pixel reports would still cost a layout; only a real change is worth one.
-    if (Math.abs(frame.getBoundingClientRect().height - next) < 0.5) return;
-    frame.style.height = `${next}px`;
-  }, []);
+  const applyHeight = useCallback(
+    (contentHeight: number) => {
+      const frame = frameRef.current;
+      if (!frame) return;
+      measured.current.content = contentHeight;
+      const next = annotationDraftHeight(contentHeight, fontSize, measured.current.room);
+      // Sub-pixel reports would still cost a layout; only a real change is worth one.
+      if (Math.abs(frame.getBoundingClientRect().height - next) < 0.5) return;
+      frame.style.height = `${next}px`;
+    },
+    [fontSize],
+  );
 
   /**
    * Place the box, and decide how far it may grow, from the press that opened it.
@@ -131,12 +146,14 @@ export function AnnotationEditor({
    * The frame is put back on its floor first, so the room left below the box is a
    * function of where the window is and not of what has been typed since: a long
    * first sentence must not shrink the space the sentence after it is written in.
+   * The floor is computed from the box's own type, so a zoom that changes the type
+   * while the box is open takes the floor with it.
    */
   useLayoutEffect(() => {
     const box = boxRef.current;
     if (!box) return;
     const frame = frameRef.current;
-    const floor = annotationDraftFloor(ANNOTATION_DRAFT_FONT_PX);
+    const floor = annotationDraftFloor(fontSize);
     if (frame) frame.style.height = `${floor}px`;
 
     const rect = box.getBoundingClientRect();
@@ -153,7 +170,7 @@ export function AnnotationEditor({
     const chrome = rect.height - (frame?.getBoundingClientRect().height ?? 0);
     measured.current.room = window.innerHeight - placedTop - EDGE_PX - chrome;
     applyHeight(measured.current.content);
-  }, [applyHeight, x, y]);
+  }, [applyHeight, fontSize, x, y]);
 
   /**
    * Write the draft, unless there is nothing to write.
@@ -216,6 +233,12 @@ export function AnnotationEditor({
               spellCheck
               aria-label="Annotation text"
               autoFocus
+              // The box's type, on the field as well as in the pane: it stands in for
+              // the pane while the chunk arrives, and the swap must cost no jump.
+              style={{
+                fontSize: `${fontSize}px`,
+                lineHeight: `${annotationDraftLineHeight(fontSize)}px`,
+              }}
               onChange={(event) => {
                 setDraft(event.target.value);
                 applyHeight(event.currentTarget.scrollHeight);
@@ -225,7 +248,7 @@ export function AnnotationEditor({
         >
           <AnnotationCodeEditor
             value={draft}
-            fontSize={ANNOTATION_DRAFT_FONT_PX}
+            fontSize={fontSize}
             appearance="chrome"
             // The name the field it replaced carried, so the swap costs no label.
             ariaLabel="Annotation text"

@@ -1,5 +1,5 @@
 /**
- * How tall the box a **new** pin is written in is, in CSS px.
+ * How a **new** pin's box is sized, in CSS px: its type and its height.
  *
  * That box stands *off* the page — at the pointer that placed the pin, over the paper
  * rather than on it — so its height is the window's business and not the page's. It
@@ -8,20 +8,51 @@
  * its top edge. Past that the pane scrolls inside the box, because a box that grew
  * past the window's edge is a box with the rest of its sentence off screen.
  *
+ * Its *type* is the one thing it takes from the page: a pin is written in PDF points
+ * and drawn at those points times the zoom, so the writing is typed at the size it
+ * will be read at (`annotationDraftFontPx`).
+ *
  * The numbers are here rather than in the component for the reason
  * `annotationEditorBox.ts` gives: an editor is handed a height in whole pixels before
  * it will lay anything out, and the awkward cases — a window with no room left, a
  * report from a pane that has not measured itself yet — are easier to read and to
  * test than to click.
  */
+import { ANNOTATION_FONT_PT } from "./annotation";
 
 /**
- * The box's own type, in CSS px.
+ * The smallest the box's type may be, in CSS px.
  *
- * A hair under the box chrome's 13px: a markdown line is longer than a sentence of
- * chrome, and the box is 320px wide.
+ * The box is a field, and at the viewer's bottom zoom a pin's writing is a few pixels
+ * tall: a markdown pane down there is one no sentence can be typed into. A pin read
+ * that far out is a speck on the sheet anyway, so the box keeps a legible floor rather
+ * than following the page to the pixel — the same rule, and the same 9px, as the
+ * editor a pin is *changed* in (`MIN_PANE_FONT_PX` in `AnnotationInlineEditor`).
  */
-export const ANNOTATION_DRAFT_FONT_PX = 12.5;
+export const ANNOTATION_DRAFT_MIN_FONT_PX = 9;
+
+/**
+ * The type a **new** pin is written in, in CSS px, on a page drawn at `zoom`.
+ *
+ * The box used to hold a fixed 12.5px, and that was the one thing about it the page
+ * did not agree with: a pin is written at the size it is *drawn* at — 9 pt multiplied
+ * by the zoom, the same size the in-place editor gives back
+ * (`annotationEditorBox.ts`) — so at 300% zoom a sentence typed in a 12.5px field
+ * came back on the page more than twice as big. What is typed has to be what is
+ * pinned: the reader sets the size at the pin, not at the field, and a box that lied
+ * about it made them shrink the writing afterwards to undo a surprise.
+ *
+ * Whole pixels, because Monaco takes one, and never under the floor above. A zoom the
+ * viewer has not reported (a first frame, a window that knows nothing yet) is 100%.
+ *
+ * The size it multiplies is `ANNOTATION_FONT_PT`, which is also the size a new pin is
+ * *created* at (`ANNOTATION_FONT_DEFAULT` in the backend's annotation rules): a new
+ * writing has no size of its own yet, and the one it will be given is this.
+ */
+export function annotationDraftFontPx(zoom: number): number {
+  const scale = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+  return Math.max(ANNOTATION_DRAFT_MIN_FONT_PX, Math.round(ANNOTATION_FONT_PT * scale));
+}
 
 /** Lines of room the box keeps even when the writing is one line. */
 export const ANNOTATION_DRAFT_MIN_LINES = 3;
@@ -40,7 +71,8 @@ const DRAFT_LEADING = 1.5;
 
 /** One line of the pane at `fontSize` px, in whole px. */
 export function annotationDraftLineHeight(fontSize: number): number {
-  const type = Number.isFinite(fontSize) && fontSize > 0 ? fontSize : ANNOTATION_DRAFT_FONT_PX;
+  const type =
+    Number.isFinite(fontSize) && fontSize > 0 ? fontSize : ANNOTATION_DRAFT_MIN_FONT_PX;
   return Math.max(1, Math.round(type * DRAFT_LEADING));
 }
 
