@@ -5,10 +5,13 @@
  * there": the reader copies it from a pin's menu and pastes it into a note's
  * markdown, and this component is what that text becomes. It always says the same
  * thing first — **Annotation 12** — and then where it is: the page, and the
- * document when that is not the one being read. Clicking it scrolls the PDF
- * viewer onto the pin, a fifth of the way down the page area, and rings it once;
- * that request travels down as `NoteScope.revealAnnotation`, exactly the way a
- * nested note's click travels as `revealNote`.
+ * document when that is not the one being read. Clicking it puts the pin on the
+ * reading line and rings it once; that request travels down as
+ * `NoteScope.revealAnnotation`, exactly the way a nested note's click travels as
+ * `revealNote`. Whichever host answers it follows the same rule the note reference
+ * gets — the pin is shown where its document is — and the Dashboard tab, which
+ * browses the library rather than reading a page, always has it shown in a window of
+ * its own instead of being taken to the PDF view.
  *
  * Two shapes, because the reference has two places to stand:
  *

@@ -703,6 +703,25 @@ export function ViewerWindow() {
    */
   const [displayStripId, setDisplayStripId] = useState<number | null>(null);
   /**
+   * Take the reading band off the page, and forget the row it stood for.
+   *
+   * An annotation is a *point*, not a passage: engaging one — opening its writing,
+   * opening its menu, or following a reference that names it — is not reading the
+   * strip the band was focused on, so the band goes and the page is left plain
+   * behind it. Without this the focus overlay stays up, blurring everything but a
+   * strip the reader has walked away from; a pin revealed under it is dimmed, and the
+   * page a reference asked for can even be scrolled under a hole in the wrong place.
+   *
+   * The saved strip is dropped with the band, because from then on the band stands
+   * for nothing: a later resize or save must not write back to a note the reader has
+   * left. Creating a pin is deliberately *not* one of these — "Add annotation" pins
+   * the passage the band frames, so the band is exactly what it needs.
+   */
+  const clearReadingBand = useCallback(() => {
+    setFocusMode(false);
+    setDisplayStripId(null);
+  }, [setFocusMode]);
+  /**
    * Confirmation for a strip that was just stored. The context menu is closed
    * by the time the popup confirms, so the success message has nowhere else to
    * live; it clears itself after a few seconds.
@@ -845,9 +864,13 @@ export function ViewerWindow() {
   const openAnnotationMenu = useCallback(
     (annotation: PageAnnotation, x: number, y: number) => {
       const row = documentAnnotations.find((candidate) => candidate.id === annotation.id);
-      if (row) setAnnotationMenu({ annotation: row, x, y });
+      if (!row) return;
+      // The menu is about the pin: the passage the band was framing is not what the
+      // next click is going to be about (`clearReadingBand`).
+      clearReadingBand();
+      setAnnotationMenu({ annotation: row, x, y });
     },
-    [documentAnnotations],
+    [clearReadingBand, documentAnnotations],
   );
 
   /**
@@ -1087,6 +1110,10 @@ export function ViewerWindow() {
       if (pageWidth == null || !annotationPageBoxes(annotation, { width: pageWidth }).card) {
         return false;
       }
+      // The pin is what the reader asked to read, so a band the page was focused on
+      // goes with the press (`clearReadingBand`): the writing being typed is what has
+      // to be legible, not one strip of the page behind it.
+      clearReadingBand();
       setAnnotationMenu(null);
       setAnnotationError(null);
       // A second press on the pin already being changed keeps that draft: it is the
@@ -1107,7 +1134,7 @@ export function ViewerWindow() {
       );
       return true;
     },
-    [],
+    [clearReadingBand],
   );
 
   /**
@@ -1119,7 +1146,10 @@ export function ViewerWindow() {
    * pin and its writing are both targets — the row is named on the piece
    * (`data-annotation-id`), so one lookup answers for either.
    *
-   * `true` means the press has been answered and the band must be left alone.
+   * `true` means the press has been answered: the pin's writing is open and no band is
+   * parked under the pointer — the band the page had is taken off with it
+   * (`clearReadingBand`), since the pin, not the passage behind it, is what is being
+   * read.
    */
   const editAnnotationAtPress = useCallback(
     (clientX: number, clientY: number, target: EventTarget | null): boolean => {
@@ -2816,10 +2846,11 @@ export function ViewerWindow() {
          it picks a word, and there is no band to park. */
       if (target.closest(".page-annotation-editor")) return false;
       /* Before the page's own meaning of a double-click: a press that landed on a pin
-         is about that pin, so it opens the writing for editing and leaves the band
-         where it was (`editAnnotationAtPress`). This is the only place the two
-         gestures are told apart — the page's double-click and its selection guard both
-         arrive here. */
+         is about that pin, so it opens the writing for editing and parks no band
+         (`editAnnotationAtPress`) — and it takes off the band the page was focused
+         on, because the pin is what was asked for, not the strip behind it. This is
+         the only place the two gestures are told apart — the page's double-click and
+         its selection guard both arrive here. */
       if (editAnnotationAtPress(clientX, clientY, target)) return true;
       // The band's note badge is its own click target: a double-click on it must
       // not also park the band under the pointer.
@@ -3038,13 +3069,22 @@ export function ViewerWindow() {
    * Dashboard tab is up, and scrolling a page nobody is looking at would look like
    * the click did nothing. The scroll waits for the pages either way, so the order
    * of these two calls only decides which render lays the page out.
+   *
+   * The focus band goes with it, and before the scroll (`clearReadingBand`). A window
+   * that was standing on a note — the everyday case, since a note is what the reader
+   * was reading when they followed a chip out of it — has focus mode on, which blurs
+   * everything but that one strip; a pin revealed under it is dimmed, and can even be
+   * off the part of the page the overlay leaves clear. A pin is a *point*, not a band,
+   * so the passage the window was focused on is cleared, leaving the page plain and
+   * the ringed pin the one thing to look at.
    */
   const showAnnotationHere = useCallback(
     (request: ShowAnnotationRequest) => {
       switchView("pdf");
+      clearReadingBand();
       setPendingAnnotationSpot(request);
     },
-    [switchView],
+    [clearReadingBand, switchView],
   );
 
   /**
@@ -3056,19 +3096,29 @@ export function ViewerWindow() {
    * document's (`showPassageInViewer` in `windowBridge.ts`):
    *
    * - **This window, when it has that document** — shown where the reader already is.
-   *   That is what the column of the open PDF means, what a nested reference pointing
-   *   into the same document means, and what the Dashboard listing the document on
-   *   screen means: no second window on a file already in front of them.
+   *   That is what the column of the open PDF means, and what a nested reference
+   *   pointing into the same document means.
    * - **The subwindow that has it** — told to stand on the passage and brought forward.
    *   One subwindow per document, never a second copy of the same file.
    * - **A window opened on it** — when nothing has that document at all.
+   *
+   * `selfMayAnswer: false` is the Dashboard's, and it is the same for a note and for
+   * a nested note inside one: the tab is where the library is browsed, not the page
+   * being read, so the first answer is not available to it. A click there always
+   * lands in a window of its own — the subwindow that already has the document,
+   * raised and stood on its strip, or a new one when no subwindow has it.
    *
    * The plain web build has no second window at all, so the passage is shown in this
    * window when it has the document, and the document is opened here when it does
    * not — the one place a passage can be shown without a second webview.
    */
   const openPassageInWindow = useCallback(
-    async (document: PassageDocument, target: PassageTarget) => {
+    async (
+      document: PassageDocument,
+      target: PassageTarget,
+      options: { selfMayAnswer?: boolean } = {},
+    ) => {
+      const selfMayAnswer = options.selfMayAnswer !== false;
       /** The window that has the document shows the passage itself. */
       const showHere = () => {
         if (target.kind === "note") showNoteHere(target.strip);
@@ -3080,6 +3130,7 @@ export function ViewerWindow() {
           document,
           self: { filePath: openPath, id: openDocumentId },
           target,
+          selfMayAnswer,
         });
         if (outcome === "here") showHere();
         else if (outcome === "failed") {
@@ -3093,6 +3144,8 @@ export function ViewerWindow() {
       }
 
       if (openPath === document.filePath) {
+        // `selfMayAnswer` does not apply here: with no second window to open, this
+        // one is the only place the passage can be shown at all.
         showHere();
         return;
       }
@@ -3170,9 +3223,15 @@ export function ViewerWindow() {
    * shown here, one whose document a subwindow has moves that window onto it, and only
    * a pin no window has opens one of its own. It is not a reading window of its own:
    * what a reference asks for is where the thing is.
+   *
+   * The Dashboard passes `selfMayAnswer: false`, for the reason a note click there
+   * does: the tab browses the library rather than reading the page, so a chip pressed
+   * in it lands in a window — the subwindow raised and scrolled onto the pin, or one
+   * opened on it — instead of turning the tab into the PDF view. The two kinds of
+   * reference are the same gesture and get the same answer.
    */
   const showReferencedAnnotation = useCallback(
-    async (annotation: AnnotationWithDocument) => {
+    async (annotation: AnnotationWithDocument, options: { selfMayAnswer?: boolean } = {}) => {
       const document = annotation.pdf_document;
       if (!document) return;
       await openPassageInWindow(
@@ -3181,6 +3240,7 @@ export function ViewerWindow() {
           kind: "annotation",
           annotation: { id: annotation.id, page_number: annotation.page_number, y: annotation.y },
         },
+        options,
       );
     },
     [openPassageInWindow],
@@ -3275,12 +3335,13 @@ export function ViewerWindow() {
    * backend by whichever window shows it, the way every other card is.
    */
   const showReferencedNote = useCallback(
-    async (strip: NoteWithDocument) => {
+    async (strip: NoteWithDocument, options: { selfMayAnswer?: boolean } = {}) => {
       const document = strip.pdf_document;
       if (!document) return;
       await openPassageInWindow(
         { filePath: document.file_path, id: document.id },
         { kind: "note", strip },
+        options,
       );
     },
     [openPassageInWindow],
@@ -3299,6 +3360,25 @@ export function ViewerWindow() {
     [showReferencedNote],
   );
   /**
+   * The same click, made in the Dashboard tab.
+   *
+   * One handler for both of the tab's note gestures — a card's page picture and a
+   * `[note:<id>]` reference nested in a note — because they are one request: show me
+   * that passage. The tab is where the library is browsed rather than the document
+   * being read, so the request is never answered by this window: it goes to the
+   * subwindow that already has the note's document, or to one opened for it
+   * (`openStripFromNotes` and this both say `selfMayAnswer: false`). Answered here,
+   * the tab would disappear into the PDF view — which is what a nested note used to
+   * do whenever it pointed into the PDF that happened to be open.
+   *
+   * Memoised for the same reason as the handler above: it reaches every card through
+   * `MarkdownNote`, which is memoised.
+   */
+  const revealReferencedNoteFromDashboard = useCallback(
+    (strip: NoteWithDocument) => void showReferencedNote(strip, { selfMayAnswer: false }),
+    [showReferencedNote],
+  );
+  /**
    * The same handle for an annotation reference.
    *
    * Memoised for the same reason as the note's: it reaches every note card through
@@ -3307,6 +3387,20 @@ export function ViewerWindow() {
    */
   const revealReferencedAnnotation = useCallback(
     (annotation: AnnotationWithDocument) => void showReferencedAnnotation(annotation),
+    [showReferencedAnnotation],
+  );
+  /**
+   * The same chip, pressed in the Dashboard tab.
+   *
+   * A pin is the third thing a note can point at, and the tab answers it the way it
+   * answers the other two: in a window of its own. The Dashboard browses the library
+   * rather than reading the page, so a chip there must not switch the tab to the PDF
+   * view — the subwindow that has the pin's document is raised and scrolled onto the
+   * pin, or one is opened on it, and a PDF never gets a second subwindow.
+   */
+  const revealReferencedAnnotationFromDashboard = useCallback(
+    (annotation: AnnotationWithDocument) =>
+      void showReferencedAnnotation(annotation, { selfMayAnswer: false }),
     [showReferencedAnnotation],
   );
 
@@ -3480,17 +3574,21 @@ export function ViewerWindow() {
   /**
    * The Dashboard's strips pane asked to show a note.
    *
-   * The same answer a card's page picture gives everywhere (`openPassageInWindow`):
-   * the note is shown where its document is — in this window when it is the PDF on
-   * screen, otherwise in a window on it. Clicking a note in the Dashboard is the
-   * reader asking to read that passage, not asking to swap the document in the window
-   * they are browsing in, which is what it used to do.
+   * The same answer a card's page picture gives everywhere (`openPassageInWindow`),
+   * with one difference the tab makes: this window never answers it. The note is
+   * shown *beside* the Dashboard — in the subwindow that has its document, or in one
+   * opened for it — because clicking a note in the Dashboard is the reader asking to
+   * read that passage, not asking to swap the document in the window they are
+   * browsing in, nor to leave the tab for the PDF view of the document they happen to
+   * have open. A nested note inside a card is the same click and gets the same answer
+   * (`revealReferencedNoteFromDashboard`), so the two gestures cannot disagree.
    */
   const openStripFromNotes = useCallback(
     async (document: PdfDocumentListItem, strip: Note) => {
       await openPassageInWindow(
         { filePath: document.file_path, id: document.id },
         { kind: "note", strip },
+        { selfMayAnswer: false },
       );
     },
     [openPassageInWindow],
@@ -4117,8 +4215,8 @@ export function ViewerWindow() {
                 isTauri() ? (document) => void openDocumentInNewWindow(document) : undefined
               }
               onOpenStrip={(document, strip) => void openStripFromNotes(document, strip)}
-              onRevealNote={revealReferencedNote}
-              onRevealAnnotation={revealReferencedAnnotation}
+              onRevealNote={revealReferencedNoteFromDashboard}
+              onRevealAnnotation={revealReferencedAnnotationFromDashboard}
               onDocumentDeleted={(document) => void onDocumentDeleted(document)}
               onStatus={setSavedToast}
               // The request is made where a strip is saved, which is the PDF view,

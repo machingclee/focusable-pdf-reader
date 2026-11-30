@@ -63,6 +63,50 @@ export function annotationReferenceIsBlock(node: HastNode | undefined): boolean 
 }
 
 /**
+ * A fenced block, fence lines and contents alike.
+ *
+ * The same reason the pass skips `code` and `pre`: a reference written inside a
+ * fence is source being shown, so the note is not pointing at that pin. One
+ * fence character repeated three or more times, closed by the same, up to three
+ * spaces of indent (a fence inside a list item is still a fence).
+ */
+const FENCED_CODE = /^[ \t]{0,3}(`{3,}|~{3,})[\s\S]*?^[ \t]{0,3}\1[ \t]*$/gm;
+
+/** Inline code, one span of backticks at a time — the pass's other literal case. */
+const INLINE_CODE = /`[^`\n]*`/g;
+
+/**
+ * The ids a piece of markdown names, in the order it names them, without repeats.
+ *
+ * This is the syntax read backwards, for the callers that need the ids rather than
+ * the rendering: a note's markdown is what tells the filter which pins the card
+ * shows (`noteFilter.ts`, through `annotationSearch.ts`), and the same list is what
+ * a map of pin writings has to be able to answer.
+ *
+ * It is deliberately the cheap read and not the hast pass: the filter runs on every
+ * keystroke, and parsing every note's markdown to be exact about where a reference
+ * sits would cost more than the answer is worth. Fenced blocks and inline code —
+ * the two shapes a reference takes when the reader is *showing* it rather than
+ * pointing with it — are taken out first; everywhere else a reference is prose, and
+ * a reference in a link's label, which the pass also leaves literal, is a pin this
+ * says the note is about. The reader typed it, and the writing it names is one
+ * keystroke away from being worth finding again.
+ */
+export function annotationReferenceIds(markdown: string): number[] {
+  if (!markdown.includes("[annotation:")) return [];
+
+  const prose = markdown.replace(FENCED_CODE, " ").replace(INLINE_CODE, " ");
+  const ids: number[] = [];
+  const pattern = new RegExp(REFERENCE_SOURCE, "g");
+  for (let match = pattern.exec(prose); match !== null; match = pattern.exec(prose)) {
+    const id = Number.parseInt(match[1], 10);
+    if (!Number.isSafeInteger(id) || id <= 0) continue;
+    if (!ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+/**
  * Text split into the text it was and the references in it.
  *
  * Exported for its own sake: the split is the whole of the syntax handling, and a

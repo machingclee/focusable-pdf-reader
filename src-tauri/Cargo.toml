@@ -33,6 +33,10 @@ tauri-plugin-fs = "2.5.1"
 tauri-plugin-shell = "2"
 getrandom = "0.3"
 tokio = { version = "1", features = ["time"] }
+# Decoding the note picture "Copy as PNG" puts on the clipboard. Only the PNG
+# reader is wanted: the shell never opens another format. The version is the one
+# `arboard` already brings in for clipboard images, so this adds no second copy.
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 # macOS Dock menu. Tauri's menu API only sets the menu bar, so the Dock item is
 # built with AppKit directly. Versions match the ones Tauri 2.11 already links.

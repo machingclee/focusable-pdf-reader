@@ -437,7 +437,7 @@ html[data-os="windows"] .notes-window-titlebar {
   border-color: rgba(255, 255, 255, 0.45);
 }
 
-.page-jump-mate {
+.page-jump-total {
   font-variant-numeric: tabular-nums;
 }
 
@@ -1921,9 +1921,15 @@ button:disabled {
 
 /* The fill is the pointer's echo, not a box the line lives in: the row keeps its
    flat look until it is pointed at, and the words brighten with it. */
-.backend-status:hover {
+.backend-status:not(.is-static):hover {
   background: color-mix(in srgb, var(--neutral) 12%, transparent);
   color: var(--text);
+}
+
+/* A packaged build's line is status and nothing else: there is no page behind it
+   to open (see `DEVELOPER_BUILD`), so it must not point like one. */
+.backend-status.is-static {
+  cursor: default;
 }
 
 .backend-status:focus-visible {
@@ -1968,7 +1974,8 @@ button:disabled {
 
 /* The subject of the sentence ("Backend:") is the part to give up when the rail
    is dragged narrow: the address is what answers a question. 176px is the rail's
-   default width, where the whole sentence just fits. */
+   default width, where the whole sentence just fits. A packaged build's label is
+   not a prefix (it is the whole line), so it is not this rule's to drop. */
 @container (max-width: 164px) {
   .backend-status-prefix {
     display: none;
@@ -1982,7 +1989,7 @@ button:disabled {
   letter-spacing: 0.02em;
 }
 
-.backend-status:hover .backend-status-docs {
+.backend-status:not(.is-static):hover .backend-status-docs {
   color: var(--text);
 }
 

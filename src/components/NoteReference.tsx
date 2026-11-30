@@ -23,13 +23,13 @@
  *    being followed again.
  *
  * Where a list is on screen, the reference is also a way there: clicking it asks
- * its host to show that note. In the viewer that is the note badge's own action
- * (`App`'s `openRemark`) — the notes column comes forward, the card's folder
- * opens, and the card is marked and scrolled to; in the Dashboard tab it is the rail
- * selecting the document that holds the note, after which the same reveal
- * happens in the list beside it. The request travels down as
- * `NoteScope.revealNote`; where no list can answer it (the note popup's preview)
- * the handler is absent and a reference is only read.
+ * its host to show that note. The docked column's host shows it where its document
+ * is — the column's card marked and scrolled to when the passage points into the PDF
+ * being read, a viewer window on it otherwise — and the Dashboard tab's host always
+ * opens a window, because browsing the library is not reading the page and a click
+ * there must not turn the tab into the PDF view. The request travels down as
+ * `NoteScope.revealNote`; where no host can answer (the note popup's preview) the
+ * handler is absent and a reference is only read.
  *
  * The nested text is rendered with the card pipeline (GFM + math + KaTeX), the
  * same one `MarkdownNote` uses, so a nested note reads identically in a card and

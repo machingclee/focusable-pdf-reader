@@ -18,6 +18,7 @@ const strip = (id: number, remark: string, folderId: number | null = null): Note
   remark,
   expanded: true,
   highlights: "[]",
+  annotations: "[]",
   created_at: 0,
 });
 
@@ -115,6 +116,34 @@ describe("noteMatchesQuery", () => {
     expect(noteMatchesQuery("", terms('"reading band"'), "the reading\nband")).toBe(true);
     expect(noteMatchesQuery("reading", terms('"reading band"'), "the band")).toBe(false);
   });
+
+  test("finds a note by the words pinned on its card", () => {
+    const pins = ["the reading band"];
+    expect(noteMatchesQuery("", terms("band"), null, pins)).toBe(true);
+    expect(noteMatchesQuery("", terms("band"), "nothing else", pins)).toBe(true);
+  });
+
+  test("still requires every term once the pins are counted", () => {
+    expect(noteMatchesQuery("only the strip", terms("strip band"), null, ["the reading band"])).toBe(true);
+    expect(noteMatchesQuery("only the strip", terms("strip zebra"), null, ["the reading band"])).toBe(false);
+  });
+
+  test("lets the remark and a pin answer one term each", () => {
+    expect(noteMatchesQuery("the strip", terms("strip band"), null, ["a wide band"])).toBe(true);
+  });
+
+  test("reads a pin's writing as it reads, not only as typed", () => {
+    expect(noteMatchesQuery("", terms("bold"), null, ["**bo**ld"])).toBe(true);
+  });
+
+  test("keeps a quoted phrase inside one pin", () => {
+    expect(noteMatchesQuery("", terms('"reading band"'), null, ["the reading band"])).toBe(true);
+    expect(noteMatchesQuery("", terms('"reading band"'), null, ["the reading", "and a band"])).toBe(false);
+  });
+
+  test("matches nothing extra when the card carries no pins", () => {
+    expect(noteMatchesQuery("nothing relevant", terms("band"), null, [])).toBe(false);
+  });
 });
 
 describe("filterNotes", () => {
@@ -175,5 +204,29 @@ describe("filterNotes", () => {
     const result = filterNotes([], [both], parseNoteQuery("strip band"));
     expect(result.unfiled.map((item) => item.id)).toEqual([51]);
     expect(result.matched).toBe(1);
+  });
+
+  test("keeps a note that only matches by the writing on its card's pins", () => {
+    const pinned = strip(52, "nothing about the margin");
+    const result = filterNotes(
+      [],
+      [pinned, strip(53, "unrelated")],
+      parseNoteQuery("margin"),
+      (subject) => (subject.id === 52 ? ["a note in the margin"] : []),
+    );
+    expect(result.unfiled.map((item) => item.id)).toEqual([52]);
+    expect(result.matched).toBe(1);
+  });
+
+  test("asks for each card's pins once, and only while filtering", () => {
+    const asked: number[] = [];
+    const annotations = (subject: Note) => {
+      asked.push(subject.id);
+      return [];
+    };
+    filterNotes(folders, unfiled, [], annotations);
+    expect(asked).toEqual([]);
+    filterNotes(folders, unfiled, parseNoteQuery("band"), annotations);
+    expect(asked).toEqual([10, 11, 20, 30, 31]);
   });
 });

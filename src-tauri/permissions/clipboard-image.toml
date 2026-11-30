@@ -1,0 +1,11 @@
+# "Copy as PNG" on a note card. The picture is encoded in the webview and the
+# shell decodes it and writes the system clipboard (`write_clipboard_image` in
+# `src/lib.rs`), the same road the clipboard is read on — the webview's own
+# clipboard API raises a macOS permission dialog and fails silently where it is
+# denied. Without this entry a build rejects the command with "Command
+# write_clipboard_image not allowed by ACL", which is a copy that quietly does
+# nothing.
+[[permission]]
+identifier = "allow-clipboard-image"
+description = "Enables putting a note card's picture on the system clipboard."
+commands.allow = ["write_clipboard_image"]

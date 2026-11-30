@@ -79,24 +79,33 @@ export type DashboardViewProps = {
   /** The row is gone. The viewer resolves its path and closes the PDF when the file is gone. */
   onDocumentDeleted?: (document: PdfDocumentListItem) => void;
   /**
-   * A note's preview was clicked: show it where its document is.
+   * A note's preview was clicked: show it in a window of its own.
    *
-   * The document is named too, because this tab lists a document's strips without
-   * opening it. A note of the PDF already on screen here is shown in this window —
-   * the PDF view comes up standing on that strip — and a note of any other document
-   * is shown in the subwindow that has it, or in one opened for it
-   * (`showPassageInViewer` in `windowBridge.ts`).
+   * The tab is where the library is browsed, not the page being read, so the answer
+   * is never "here": the note is shown in the subwindow that has its document, or in
+   * one opened for it (`showPassageInViewer` in `windowBridge.ts`, asked with
+   * `selfMayAnswer: false`). That holds for the PDF this window happens to have open
+   * too — leaving the tab for its PDF view is what a click here must not do.
    */
   onOpenStrip: (document: PdfDocumentListItem, strip: Note) => void;
   /**
    * A `[note:<id>]` reference was clicked inside a note: show that note.
    *
-   * It is the same request a note's preview makes — the note shown where its document
-   * is, standing on that strip — so this tab only passes it on, the way the cards'
-   * own list does.
+   * It is the same request a note's preview makes — the note standing on its strip in
+   * a window of its own — so this tab only passes it on, the way the cards' own list
+   * does. The reference's document is its own business: note X₁ of PDF X may point at
+   * a note of PDF Y, and the answer is a window on Y either way, never this window's
+   * PDF view even when Y is the PDF already on screen here.
    */
   onRevealNote?: (strip: NoteWithDocument) => void;
-  /** A `[annotation:<id>]` reference was clicked: show that pin's PDF. */
+  /**
+   * A `[annotation:<id>]` reference was clicked: show that pin in a window of its own.
+   *
+   * The rule is the one the two note gestures get, because a pin is the third thing a
+   * note can point at: the tab browses the library rather than reading a page, so the
+   * pin's viewer window is raised and scrolled onto it, or one is opened — never this
+   * window's PDF view, and never a second window on a PDF that already has one.
+   */
   onRevealAnnotation?: (annotation: AnnotationWithDocument) => void;
   /** Page-level status line, for backend errors and confirmations. */
   onStatus?: (message: string) => void;

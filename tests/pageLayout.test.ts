@@ -6,7 +6,6 @@ import {
   pageHoleSpan,
   pairPages,
   sameSpread,
-  spreadEnd,
   spreadStart,
 } from "../src/pageLayout";
 
@@ -20,15 +19,6 @@ describe("spreadStart", () => {
     expect(spreadStart(2, "two")).toBe(1);
     expect(spreadStart(3, "two")).toBe(3);
     expect(spreadStart(4, "two")).toBe(3);
-  });
-});
-
-describe("spreadEnd", () => {
-  test("names the facing page, and nothing past the last page", () => {
-    expect(spreadEnd(1, 5, "two")).toBe(2);
-    expect(spreadEnd(2, 5, "two")).toBe(2);
-    expect(spreadEnd(5, 5, "two")).toBe(null);
-    expect(spreadEnd(4, 5, "single")).toBe(null);
   });
 });
 

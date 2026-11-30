@@ -320,6 +320,30 @@ describe("which windows a note may be shown in", () => {
     ).toBe(false);
   });
 
+  test("a Dashboard click never answers itself, so it is a window or nothing", async () => {
+    // The tab's hard rule: anything clicked there — a note, a nested note, a pin's
+    // chip — is shown in a window of its own, whatever document it names, even the
+    // one already on screen. The web build has no second window, so the honest
+    // answer is failure rather than "here".
+    const self = { filePath: "/Y.pdf", id: 7 };
+    expect(
+      await showPassageInViewer({
+        document: { filePath: "/Y.pdf", id: 7 },
+        self,
+        target: { kind: "note", strip: { id: 1, page_number: 2, top: 10, height: 20, page_height: 800 } },
+        selfMayAnswer: false,
+      }),
+    ).toBe("failed");
+    expect(
+      await showPassageInViewer({
+        document: { filePath: "/Y.pdf", id: 7 },
+        self,
+        target: { kind: "annotation", annotation: { id: 3, page_number: 2, y: 100 } },
+        selfMayAnswer: false,
+      }),
+    ).toBe("failed");
+  });
+
   test("the opener cannot reach a window outside Tauri, so it reports failure", async () => {
     // The web build has no second window: the viewer there shows the passage itself.
     expect(

@@ -25,6 +25,7 @@
     "allow-open-in-vscode",
     "allow-get-backend-info",
     "allow-note-images",
+    "allow-clipboard-image",
     "allow-write-and-open-html",
     "opener:default",
     {

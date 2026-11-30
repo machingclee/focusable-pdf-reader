@@ -12,9 +12,9 @@
  * delete, so the destructive action stays behind a deliberate gesture.
  *
  * The list also owns a filter field. It is a UI-level narrowing, not a query: the
- * strips are already here, so typing hides the cards whose markdown and
- * highlighted passage do not answer and leaves everything else alone
- * (`noteFilter.ts` holds the rule). A
+ * strips are already here, so typing hides the cards whose markdown, highlighted
+ * passage and referenced pin writings do not answer and leaves everything else alone
+ * (`noteFilter.ts` holds the rule, `annotationSearch.ts` the map of pin writings). A
  * narrowed list is for reading, so its groups are all open and its rows are not
  * draggable — see `StripFolderBoard`.
  */
@@ -31,17 +31,25 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Search, X } from "lucide-react";
+import { annotationApi } from "../store/api/annotationApi";
 import { apiErrorMessage } from "../store/api/baseApi";
 import { noteApi } from "../store/api/noteApi";
 import { noteFolderApi } from "../store/api/noteFolderApi";
 import { copyTextToClipboard } from "../clipboard";
+import { copyNoteCardAsPng } from "../noteCardPng";
 import { clearNoteReferenceWidth, noteReferenceMarkdown, replaceNoteReferenceWidth } from "../noteReference";
 import { formatSavedAt, hasNoteText, noteSummary } from "../notesText";
 import { filterNotes, noteMatchesQuery, parseNoteQuery } from "../noteFilter";
 import { clampNoteEditorHeight } from "../noteEditorHeight";
 import { releaseCaret } from "../editorCaret";
 import type { StripMark } from "../store/slices/panelsSlice";
-import type { AnnotationWithDocument, Note, NoteWithDocument, NoteFolderWithNotes } from "../types/dto";
+import type {
+  Annotation,
+  AnnotationWithDocument,
+  Note,
+  NoteWithDocument,
+  NoteFolderWithNotes,
+} from "../types/dto";
 import { planStripDrop, type StripGroup } from "../stripOrder";
 import { cardScrollTop } from "../notesScroll";
 import { restartClassAnimation } from "../stripMark";
@@ -58,6 +66,7 @@ import { NoteFoldButton, StripThumbnail } from "./StripThumbnail";
 import { StripContextMenu } from "./StripContextMenu";
 import { NewFolderMenu } from "./NewFolderMenu";
 import { NotesExportButton } from "./NotesExportButton";
+import { useAnnotationTexts } from "./annotation/useAnnotationTexts";
 
 /**
  * How long a card stays marked as "this is the one you asked for".
@@ -94,6 +103,7 @@ const MARK_ANIMATION_CLASS = "animate-mark";
  */
 const NO_FOLDERS: NoteFolderWithNotes[] = [];
 const NO_STRIPS: Note[] = [];
+const NO_ANNOTATIONS: Annotation[] = [];
 
 /**
  * The editor's height, from the note it replaced.
@@ -326,6 +336,30 @@ export function StripList({
     () => [...folders.flatMap((folder) => folder.notes), ...unfiled],
     [folders, unfiled],
   );
+  /**
+   * What the pins each card names say, as the filter reads it.
+   *
+   * A card draws the writing of every pin its remark names with `[annotation:<id>]`,
+   * so those words are on screen and the field has to be able to find them —
+   * `annotationSearch.ts` decides which writing belongs to which card, and this is
+   * where it is read. `probes` is rendered below: it draws nothing, and it is what
+   * reads the pins that live in another document.
+   */
+  const { textsOf: annotationTextsOf, probes: annotationProbes } = useAnnotationTexts(
+    pdfDocumentId,
+    strips,
+  );
+  /**
+   * The document's pins, for the export.
+   *
+   * A card draws the writing of every pin its remark names, and the exported file
+   * draws the same thing where the reference stands — so the export needs the rows
+   * themselves, not just the words the filter reads. Same query as
+   * `useAnnotationTexts` makes, so this is the cache entry already in hand rather
+   * than a second request.
+   */
+  const { data: documentAnnotations = NO_ANNOTATIONS } =
+    annotationApi.endpoints.listDocumentAnnotations.useQuery(pdfDocumentId);
   const [updateStrip] = noteApi.endpoints.updateStrip.useMutation();
   const [removeStrip] = noteApi.endpoints.deleteStrip.useMutation();
   const [createFolder] = noteFolderApi.endpoints.createFolder.useMutation();
@@ -367,8 +401,8 @@ export function StripList({
   const filterTerms = useMemo(() => parseNoteQuery(noteFilter), [noteFilter]);
   const filtering = filterTerms.length > 0;
   const shownNotes = useMemo(
-    () => filterNotes(folders, unfiled, filterTerms),
-    [folders, unfiled, filterTerms],
+    () => filterNotes(folders, unfiled, filterTerms, annotationTextsOf),
+    [folders, unfiled, filterTerms, annotationTextsOf],
   );
   const filterInputRef = useRef<HTMLInputElement | null>(null);
   /**
@@ -544,11 +578,23 @@ export function StripList({
    * such a request with nothing would read as a broken badge, so the filter is
    * cleared — but only when it actually hides that card: a reveal that already
    * matches leaves the reader's filter exactly where it was.
+   *
+   * The answer has to be the filter's own rule, pins and all: a card the reader
+   * found by the words pinned in its margin is a card the filter is not hiding, and
+   * clearing the field for it would throw away the search that just worked. The
+   * resolver is read through a ref so this callback keeps its identity — it is in
+   * the dependencies of the reveal effects, and a pin being retyped must not make
+   * them run again.
    */
+  const annotationTextsRef = useRef(annotationTextsOf);
+  annotationTextsRef.current = annotationTextsOf;
   const clearFilterFor = useCallback((strip: Note) => {
     setNoteFilter((current) => {
       const terms = parseNoteQuery(current);
-      if (terms.length === 0 || noteMatchesQuery(strip.remark, terms, strip.text_excerpt)) {
+      if (
+        terms.length === 0 ||
+        noteMatchesQuery(strip.remark, terms, strip.text_excerpt, annotationTextsRef.current(strip))
+      ) {
         return current;
       }
       return "";
@@ -574,11 +620,14 @@ export function StripList({
   /**
    * A click on the nested note a `[note:<id>]` reference draws.
    *
-   * The list does not answer this one itself, whichever document the note is in:
-   * the answer is a "Notes of this PDF" window for that note's document, and a
-   * window belongs to the host. Passing the reference up unchanged is what makes
-   * the gesture the same from every view — the docked column, the popped-out
-   * column and the Dashboard tab all reach the same function.
+   * The list does not answer this one itself, whichever document the note is in: the
+   * answer is a window standing on that note's document, and a window belongs to the
+   * host. Passing the reference up unchanged is what makes the gesture the same from
+   * every view — the docked column, the popped-out column and the Dashboard tab all
+   * reach the same function — and because the host decides, note X₁ of PDF X pointing
+   * at a note of PDF Y is answered the way that host answers any note: the column
+   * shows it in a window on Y, and the Dashboard opens one, even when Y is the PDF the
+   * window already has open.
    */
   const showReferencedNote = useCallback(
     (referenced: NoteWithDocument) => {
@@ -825,6 +874,44 @@ export function StripList({
       );
     },
     [onStatus],
+  );
+
+  /**
+   * Put the card on the clipboard as a picture.
+   *
+   * The menu closes first, for the reason the reference's copy gives: painting a
+   * card takes a render of its page, and a menu hanging over the list while it
+   * happens reads as a stuck menu.
+   *
+   * One copy at a time. The paint is not instant — a page has to be rendered, and a
+   * long note painted twice before it settles — and a second press on the menu item
+   * while the first is still running would only queue another paint of the same
+   * card and a second "Copied" the reader did not ask for.
+   */
+  const copyingImage = useRef(false);
+  const copyImage = useCallback(
+    async (strip: Note) => {
+      setMenu(null);
+      if (copyingImage.current) return;
+      copyingImage.current = true;
+      onStatus?.(`Painting the page ${strip.page_number} note as a picture…`);
+      try {
+        const result = await copyNoteCardAsPng({
+          strip,
+          documentName,
+          filePath,
+          // Every strip of the document, so a `[note:<id>]` inside this note is
+          // drawn as the note it names; and its pins, for `[annotation:<id>]`. The
+          // same two the filter reads, which the list already holds.
+          notes: strips,
+          annotations: documentAnnotations,
+        });
+        onStatus?.(result.message);
+      } finally {
+        copyingImage.current = false;
+      }
+    },
+    [documentAnnotations, documentName, filePath, onStatus, strips],
   );
 
   /** Make a folder from the empty-space menu, which has already taken its name. */
@@ -1172,6 +1259,10 @@ export function StripList({
         filterInputRef.current?.select();
       }}
     >
+      {/* The filter's index draws nothing: a probe per pin a note names from
+          another document, so those writings are in the map before the field is
+          typed in (`useAnnotationTexts`). */}
+      {annotationProbes}
       {isLoading && folders.length === 0 && <p className="notes-message">Loading strips…</p>}
       {errorMessage && <p className="notes-message is-error">{errorMessage}</p>}
       {!isLoading && !errorMessage && !filtering && folders.length === 0 && unfiled.length === 0 && (
@@ -1222,12 +1313,16 @@ export function StripList({
           </span>
 
           {/* The filter field. It narrows the cards already in the list by their
-              markdown and by the highlighted passage, which the card itself does
-              not show; it does not ask the backend for anything. */}
+              markdown, by the highlighted passage, and by the writing of the pins
+              each note names with `[annotation:<id>]` — not by the pins merely
+              painted on the note's page, which belong to the page and not to every
+              note on it. The notes are not queried for it: the words come from the
+              list the column already holds and from its pin query
+              (`useAnnotationTexts`), so narrowing is a local pass. */}
           {(strips.length > 0 || filtering) && (
             <div
               className="notes-filter"
-              title='Every word has to appear in the note or in the highlighted passage; put "quotes" around a phrase to keep its spaces'
+              title='Every word has to appear in the note, in the highlighted passage, or in the writing of a pin the note references; put "quotes" around a phrase to keep its spaces'
               // The box around the field is part of the field: a click on the
               // magnifier or the padding should put the caret in it, not do nothing.
               onClick={() => filterInputRef.current?.focus()}
@@ -1239,7 +1334,7 @@ export function StripList({
                 className="notes-filter-field"
                 value={noteFilter}
                 placeholder="Filter…"
-                aria-label="Filter notes by their markdown or highlighted passage"
+                aria-label="Filter notes by their markdown, highlighted passage or referenced annotations"
                 spellCheck={false}
                 onChange={(event) => setNoteFilter(event.target.value)}
                 onKeyDown={(event) => {
@@ -1283,6 +1378,9 @@ export function StripList({
               // asked to see, so it is the one that gets written.
               folders={filtering ? shownNotes.folders : folders}
               unfiled={filtering ? shownNotes.unfiled : unfiled}
+              // Every pin of the document, not only those whose strip the file still
+              // lists: a note may point at a pin the filter is hiding.
+              annotations={documentAnnotations}
               onStatus={onStatus}
             />
           </div>
@@ -1334,6 +1432,7 @@ export function StripList({
           folders={folders.map((folder) => ({ id: folder.id, name: folder.name }))}
           onMove={(folderId) => void moveStrip(menu.strip, folderId)}
           onCopyReference={() => void copyReference(menu.strip)}
+          onCopyImage={() => void copyImage(menu.strip)}
           onClose={() => setMenu(null)}
           onEditMarkdown={() => {
             const strip = menu.strip;
