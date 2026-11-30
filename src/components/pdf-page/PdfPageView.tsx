@@ -286,17 +286,31 @@ export const PdfPageView = memo(function PdfPageView({
      rather than being cleared — the CSS box is what holds the page's place in the
      column, and it is the shell that owns it, not the canvas. The two layers are
      emptied for the same reason: a page that has been released must cost the document
-     nothing at all, and its text layer is thousands of spans. */
+     nothing at all, and its text layer is thousands of spans.
+
+     The last of it is pdf.js's own cache, and it is the half a page does not own: after
+     a page has been drawn, pdf.js keeps the page's operator list and its decoded images
+     alive (`_intentStates`, `objs`) until `cleanup()` is called, and nothing else ever
+     calls it. That cache is why moving through a long document grew the webview by
+     megabytes a page even after the bitmap was given back. `cleanup()` is safe to call
+     at any time: with a render in flight it only sets a pending flag and cleans up when
+     that render ends, and a page asked for again is re-sent by the worker — a little
+     worker CPU on the way back, and nothing on screen.
+
+     Not `document.cleanup()`: that one throws while any page is rendering, and it would
+     drop the whole document's cache for a reader who is still in it. */
   useEffect(() => {
     if (shouldRender) return;
     const canvas = canvasRef.current;
     if (canvas && (canvas.width !== 0 || canvas.height !== 0)) {
       canvas.width = 0;
       canvas.height = 0;
+      delete canvas.dataset.painted;
     }
     textLayerRef.current?.replaceChildren();
     annotationLayerRef.current?.replaceChildren();
-  }, [shouldRender]);
+    page.pdfPage.cleanup();
+  }, [shouldRender, page]);
 
   const highlightMarks = useMemo(() => {
     return marks.flatMap((mark, index) => {
