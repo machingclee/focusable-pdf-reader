@@ -43,6 +43,7 @@ import {
   annotationAtPoint,
   type PageAnnotation,
 } from "../../annotation";
+import { distanceFromReader } from "../../renderScheduler";
 import { PdfPagePen } from "../highlight/PdfPagePen";
 import { PdfPageAnnotationCatch } from "../annotation/PdfPageAnnotationCatch";
 import { PageAnnotationView, type AnnotationContentTools, type AnnotationEditTools } from "../annotation/PageAnnotation";
@@ -215,6 +216,9 @@ export const PdfPageView = memo(function PdfPageView({
    * actually see from being released.
    */
   const [near, setNear] = useState(false);
+  /** `near` for the render priorities, which are read long after the render that made them. */
+  const nearRef = useRef(near);
+  nearRef.current = near;
 
   /* Painting: the column's lookahead asks for the bitmap before the scroll needs it,
      and the band around the window is the floor under that plan. Together they are the
@@ -258,7 +262,9 @@ export const PdfPageView = memo(function PdfPageView({
     if (!shouldRender) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const task = renderPageToCanvas(page.pdfPage, canvas, renderZoom);
+    const task = renderPageToCanvas(page.pdfPage, canvas, renderZoom, () =>
+      nearRef.current ? -2 : distanceFromReader(page.index),
+    );
     return () => task.cancel();
   }, [page, renderZoom, shouldRender]);
 
@@ -266,7 +272,9 @@ export const PdfPageView = memo(function PdfPageView({
     if (!shouldRender) return;
     const container = textLayerRef.current;
     if (!container) return;
-    const task = renderPageTextLayer(page.pdfPage, container, page.textContent);
+    const task = renderPageTextLayer(page.pdfPage, container, page.textContent, () =>
+      nearRef.current ? -1 : 1_000 + distanceFromReader(page.index),
+    );
     return () => task.cancel();
   }, [page, shouldRender]);
 
@@ -274,7 +282,9 @@ export const PdfPageView = memo(function PdfPageView({
     if (!shouldRender) return;
     const container = annotationLayerRef.current;
     if (!container) return;
-    const task = renderPageAnnotationLayer(page.pdfPage, container, linkActionsRef);
+    const task = renderPageAnnotationLayer(page.pdfPage, container, linkActionsRef, () =>
+      nearRef.current ? -1 : 1_000 + distanceFromReader(page.index),
+    );
     return () => task.cancel();
   }, [page, shouldRender, linkActionsRef]);
 

@@ -1,6 +1,7 @@
 import { AnnotationLayer, AnnotationType, GlobalWorkerOptions, getDocument, TextLayer } from "pdfjs-dist";
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import { isOpenablePdfUrl, spanIsLinkText } from "./pdfLinks";
+import { acquire, type RenderToken } from "./renderScheduler";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
@@ -269,16 +270,25 @@ export function fileNameFromPath(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
-/** pdf.js allows only one live render per page; queue and cancel safely. */
+/**
+ * pdf.js allows only one live render per page; queue and cancel safely.
+ *
+ * `priority` decides when the render may start, and it is asked every time the queue is
+ * re-sorted — a page in the band around the window passes a negative number and runs at
+ * once, a page a few further off passes its distance and waits for the scroll to go
+ * quiet. See `renderScheduler`.
+ */
 export function renderPageToCanvas(
   pdfPage: PDFPageProxy,
   canvas: HTMLCanvasElement,
   scale: number,
+  priority: () => number = () => 0,
 ): { cancel: () => void } {
-  let cancelled = false;
+  const token: RenderToken = { cancelled: false };
   let task: RenderTask | null = null;
   /** The off-screen buffer, when the page had a bitmap worth protecting. */
   let scratch: HTMLCanvasElement | null = null;
+  let releaseJob: (() => void) | null = null;
 
   const previous = pageLocks.get(pdfPage) ?? Promise.resolve();
   let releaseLock = () => {};
@@ -290,12 +300,18 @@ export function renderPageToCanvas(
   void previous
     .catch(() => undefined)
     .then(async () => {
-      if (cancelled || !canvas.isConnected) return;
+      if (token.cancelled || !canvas.isConnected) return;
 
       const dpr = window.devicePixelRatio || 1;
       const viewport = pdfPage.getViewport({ scale: scale * dpr });
       const width = Math.max(1, Math.floor(viewport.width));
       const height = Math.max(1, Math.floor(viewport.height));
+
+      /* Permission before an allocation: a render that is going to wait must not be
+         holding a page-sized canvas while it does. The token can be flipped while this
+         waits, so it is asked again on the way out. */
+      releaseJob = await acquire("canvas", priority, token);
+      if (token.cancelled || !canvas.isConnected) return;
 
       /* Two kinds of paint, told apart by whether the page already holds a bitmap.
          `data-painted` is written below and the release path zeroes the canvas, so a
@@ -318,7 +334,7 @@ export function renderPageToCanvas(
         try {
           task = pdfPage.render({ canvasContext: context, canvas, viewport });
           await task.promise;
-          if (cancelled) return;
+          if (token.cancelled) return;
           canvas.dataset.painted = "1";
         } finally {
           delete canvas.dataset.painting;
@@ -349,7 +365,7 @@ export function renderPageToCanvas(
         viewport,
       });
       await task.promise;
-      if (cancelled || !canvas.isConnected) return;
+      if (token.cancelled || !canvas.isConnected) return;
 
       canvas.width = width;
       canvas.height = height;
@@ -368,12 +384,13 @@ export function renderPageToCanvas(
         scratch.height = 0;
         scratch = null;
       }
+      releaseJob?.();
       releaseLock();
     });
 
   return {
     cancel: () => {
-      cancelled = true;
+      token.cancelled = true;
       task?.cancel();
     },
   };
@@ -439,33 +456,45 @@ export function renderPageTextLayer(
   pdfPage: PDFPageProxy,
   container: HTMLElement,
   textContent: PageTextContent,
+  priority: () => number = () => 0,
 ): { cancel: () => void } {
-  let cancelled = false;
+  const token: RenderToken = { cancelled: false };
   let layer: TextLayer | null = null;
   let unbind: (() => void) | undefined;
+  let releaseJob: (() => void) | null = null;
 
   void (async () => {
-    if (cancelled || !container.isConnected) return;
-    container.replaceChildren();
-    layer = new TextLayer({
-      textContentSource: textContent,
-      container,
-      viewport: pdfPage.getViewport({ scale: 1 }),
-    });
-    await layer.render();
-    if (cancelled || !container.isConnected) {
-      layer.cancel();
-      return;
+    if (token.cancelled || !container.isConnected) return;
+    /* A text layer is thousands of spans inserted into the live DOM, which is a layout of
+       everything below them — so it waits for the canvas renders and, unless the page is
+       in the band around the window, for the scroll to go quiet. See `renderScheduler`. */
+    releaseJob = await acquire("layer", priority, token);
+    try {
+      if (token.cancelled || !container.isConnected) return;
+      container.replaceChildren();
+      layer = new TextLayer({
+        textContentSource: textContent,
+        container,
+        viewport: pdfPage.getViewport({ scale: 1 }),
+      });
+      await layer.render();
+      if (token.cancelled || !container.isConnected) {
+        layer.cancel();
+        return;
+      }
+      unbind = bindTextLayerSelection(container);
+      paintLinkWords(container);
+    } finally {
+      releaseJob?.();
+      releaseJob = null;
     }
-    unbind = bindTextLayerSelection(container);
-    paintLinkWords(container);
   })().catch((cause: unknown) => {
-    if (!cancelled) console.error(cause);
+    if (!token.cancelled) console.error(cause);
   });
 
   return {
     cancel: () => {
-      cancelled = true;
+      token.cancelled = true;
       unbind?.();
       unbind = undefined;
       layer?.cancel();
@@ -583,10 +612,12 @@ export function renderPageAnnotationLayer(
   pdfPage: PDFPageProxy,
   container: HTMLDivElement,
   actions: { readonly current: PdfLinkActions },
+  priority: () => number = () => 0,
 ): { cancel: () => void } {
-  let cancelled = false;
+  const token: RenderToken = { cancelled: false };
   let layer: AnnotationLayer | null = null;
   let stopClick: (() => void) | undefined;
+  let releaseJob: (() => void) | null = null;
 
   const onClick = (event: MouseEvent) => {
     const target = event.target;
@@ -597,60 +628,68 @@ export function renderPageAnnotationLayer(
 
   void (async () => {
     const annotations = await pdfPage.getAnnotations({ intent: "display" });
-    if (cancelled || !container.isConnected) return;
-    const links = annotations.filter(isLinkAnnotation);
-    container.replaceChildren();
-    container.style.width = "";
-    container.style.height = "";
-    if (links.length === 0) {
-      paintLinkWords(container);
-      return;
-    }
+    if (token.cancelled || !container.isConnected) return;
+    /* A layer, like the text one: it inserts into the live DOM, so it waits for the
+       canvas renders and, unless the page is in the band, for the scroll to go quiet. */
+    releaseJob = await acquire("layer", priority, token);
+    try {
+      const links = annotations.filter(isLinkAnnotation);
+      container.replaceChildren();
+      container.style.width = "";
+      container.style.height = "";
+      if (links.length === 0) {
+        paintLinkWords(container);
+        return;
+      }
 
-    const viewport = pdfPage.getViewport({ scale: 1 });
-    const linkService = linkServiceFor(actions);
-    const built = new AnnotationLayer({
-      div: container,
-      accessibilityManager: null,
-      annotationCanvasMap: null,
-      annotationEditorUIManager: null,
-      page: pdfPage,
-      viewport,
-      structTreeLayer: null,
-      commentManager: null,
-      linkService,
-      annotationStorage: null,
-    });
-    layer = built;
-    if (cancelled) {
-      built.destroy();
-      return;
+      const viewport = pdfPage.getViewport({ scale: 1 });
+      const linkService = linkServiceFor(actions);
+      const built = new AnnotationLayer({
+        div: container,
+        accessibilityManager: null,
+        annotationCanvasMap: null,
+        annotationEditorUIManager: null,
+        page: pdfPage,
+        viewport,
+        structTreeLayer: null,
+        commentManager: null,
+        linkService,
+        annotationStorage: null,
+      });
+      layer = built;
+      if (token.cancelled) {
+        built.destroy();
+        return;
+      }
+      await built.render({
+        viewport,
+        div: container,
+        annotations: links,
+        page: pdfPage,
+        linkService: linkService as never,
+        renderForms: false,
+        enableScripting: false,
+      });
+      if (token.cancelled || !container.isConnected) {
+        built.destroy();
+        return;
+      }
+      container.style.width = "";
+      container.style.height = "";
+      container.addEventListener("click", onClick, true);
+      stopClick = () => container.removeEventListener("click", onClick, true);
+      paintLinkWords(container);
+    } finally {
+      releaseJob?.();
+      releaseJob = null;
     }
-    await built.render({
-      viewport,
-      div: container,
-      annotations: links,
-      page: pdfPage,
-      linkService: linkService as never,
-      renderForms: false,
-      enableScripting: false,
-    });
-    if (cancelled || !container.isConnected) {
-      built.destroy();
-      return;
-    }
-    container.style.width = "";
-    container.style.height = "";
-    container.addEventListener("click", onClick, true);
-    stopClick = () => container.removeEventListener("click", onClick, true);
-    paintLinkWords(container);
   })().catch((cause: unknown) => {
-    if (!cancelled) console.error(cause);
+    if (!token.cancelled) console.error(cause);
   });
 
   return {
     cancel: () => {
-      cancelled = true;
+      token.cancelled = true;
       stopClick?.();
       stopClick = undefined;
       layer?.destroy();

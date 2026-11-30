@@ -15,6 +15,7 @@
  */
 import { memo, useEffect, useRef, useState } from "react";
 import { renderPageToCanvas, type LoadedPage } from "../../pdf";
+import { distanceFromReader } from "../../renderScheduler";
 
 /** How far outside the rail a thumb is painted, and how far it keeps its bitmap. */
 const THUMB_BAND = "1200px 0px";
@@ -66,7 +67,11 @@ export const ThumbnailView = memo(function ThumbnailView({
     if (!shouldRender) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const task = renderPageToCanvas(page.pdfPage, canvas, scale);
+    // Thumbs are the last thing admitted: after every page render and every layer, and
+    // only once the scroll has gone quiet.
+    const task = renderPageToCanvas(page.pdfPage, canvas, scale, () =>
+      2_000 + distanceFromReader(page.index),
+    );
     return () => task.cancel();
   }, [page, scale, shouldRender]);
 

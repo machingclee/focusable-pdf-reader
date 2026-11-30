@@ -37,6 +37,8 @@ import type { PageAnnotation } from "../../annotation";
 import type { AnnotationContentTools, AnnotationEditTools } from "../annotation/PageAnnotation";
 import { pairPages, SPREAD_GAP_PX } from "../../pageLayout";
 import { pageLookahead, RENDER_AHEAD_PAGES, retainPages, withinLookahead } from "../../pageLookahead";
+import { noteScroll, setReadingPage } from "../../renderScheduler";
+import { perf } from "../../perfFlags";
 import { useAppSelector } from "../../store/hooks";
 import { selectCurrentPage, selectPageLayout, selectZoom } from "../../store/slices/viewerSlice";
 import { selectActiveHit, selectSearchHits } from "../../store/slices/searchSlice";
@@ -193,6 +195,20 @@ export function PDFPages({
     [pdf, currentPage],
   );
 
+  /* What the render scheduler admits, and when: which page the far work counts its
+     distance from, and when the page area last moved (far work stands down while the
+     reader is moving it). Both are one line each — the policy itself lives in
+     `renderScheduler`, which has no React in it. */
+  useEffect(() => setReadingPage(currentPage), [currentPage]);
+
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller || !pdf) return;
+    const onScroll = () => noteScroll();
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => scroller.removeEventListener("scroll", onScroll);
+  }, [pdf, scrollerRef]);
+
   /* The wider window a page keeps its bitmap inside; past it, the page is given back
      to the document. Wider than the lookahead on purpose: the gap between the two is
      what makes a return over a spread or two free, while still bounding what a long
@@ -223,7 +239,7 @@ export function PDFPages({
                   key={`${pdf.sourceName}-${page.index}`}
                   page={page}
                   renderZoom={renderZoom}
-                  lookahead={withinLookahead(lookahead, page.index)}
+                  lookahead={!perf("no-lookahead") && withinLookahead(lookahead, page.index)}
                   retain={withinLookahead(retained, page.index)}
                   hits={hitsByPage.get(page.index) ?? NO_HITS}
                   activeHit={activeHit}
