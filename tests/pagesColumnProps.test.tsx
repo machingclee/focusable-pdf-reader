@@ -28,6 +28,7 @@ import { combineReducers, configureStore } from "@reduxjs/toolkit";
 import appReducer from "../src/store/slices/appSlice";
 import viewerReducer from "../src/store/slices/viewerSlice";
 import searchReducer from "../src/store/slices/searchSlice";
+import { pageShown } from "../src/store/slices/viewerSlice";
 
 /** What the column handed the page component, one entry per page, per render. */
 let recorded: Array<Record<string, unknown>> = [];
@@ -69,6 +70,16 @@ const PAGES = [1, 2, 3].map((index) => ({
   textContent: {} as never,
 }));
 const PDF = { sourceName: "notes.pdf", document: {} as never, pages: PAGES } as never;
+
+/** Forty pages, for the lookahead: long enough that both of its windows fit inside. */
+const LONG_PAGES = Array.from({ length: 40 }, (_, at) => ({
+  index: at + 1,
+  width: 595,
+  height: 842,
+  pdfPage: {} as never,
+  textContent: {} as never,
+}));
+const LONG_PDF = { sourceName: "long.pdf", document: {} as never, pages: LONG_PAGES } as never;
 
 /** The column's props, made once: what it is given must be what it hands down. */
 const SCROLLER = { current: null };
@@ -114,12 +125,12 @@ const COLUMN = {
   linkActionsRef: LINK_ACTIONS,
 } as never;
 
-function renderColumn(store: Store) {
+function renderColumn(store: Store, pdf: object = PDF) {
   rendered = new Set();
   recorded = [];
   renderToStaticMarkup(
     <Provider store={store}>
-      <PDFPages {...(COLUMN as object)} />
+      <PDFPages {...({ ...(COLUMN as object), pdf } as object)} />
     </Provider>,
   );
   return recorded;
@@ -175,5 +186,48 @@ describe("PDFPages props", () => {
     const second = renderColumn(store);
     expect(at(first, 1).hits).toHaveLength(0);
     expect(at(second, 1).hits).toBe(at(first, 1).hits);
+  });
+
+  test("the four pages either side of the one being read are painted early", () => {
+    // The lookahead is what stops a page filling in as it arrives: a column that
+    // handed it to every page would paint the whole document, and one that handed it
+    // to none would put the blank sheet back under the reader.
+    store.dispatch(pageShown(6));
+    const renders = renderColumn(store, LONG_PDF);
+    expect(renders).toHaveLength(40);
+    for (const page of [2, 3, 4, 5, 6, 7, 8, 9, 10]) {
+      expect(at(renders, page).lookahead).toBe(true);
+    }
+    for (const page of [1, 11, 12]) {
+      expect(at(renders, page).lookahead).toBe(false);
+    }
+  });
+
+  test("the lookahead shrinks to the document at either end", () => {
+    // Page one has nothing above it, so the window is five pages, not nine.
+    const first = renderColumn(store);
+    expect(at(first, 1).lookahead).toBe(true);
+    expect(at(first, 3).lookahead).toBe(true);
+
+    store.dispatch(pageShown(12));
+    const last = renderColumn(store, LONG_PDF);
+    expect(at(last, 8).lookahead).toBe(true);
+    expect(at(last, 7).lookahead).toBe(false);
+  });
+
+  test("pages are kept further out than they are painted, and dropped past that", () => {
+    // Painting asks for a bitmap a few pages early; keeping is what stops a long
+    // document holding one for every page the reader has ever seen.
+    store.dispatch(pageShown(20));
+    const renders = renderColumn(store, LONG_PDF);
+    expect(at(renders, 20).lookahead).toBe(true);
+    expect(at(renders, 20).retain).toBe(true);
+    // Painted early, kept, and still kept well past the paint window.
+    expect(at(renders, 24).lookahead).toBe(true);
+    expect(at(renders, 25).lookahead).toBe(false);
+    expect(at(renders, 25).retain).toBe(true);
+    // Past the retaining window, and now costing the document nothing.
+    expect(at(renders, 30).retain).toBe(true);
+    expect(at(renders, 31).retain).toBe(false);
   });
 });
