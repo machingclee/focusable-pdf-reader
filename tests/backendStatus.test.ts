@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { API_DOCS_PATH, apiDocsUrl, backendAddressLabel } from "../src/backendStatus";
+import { API_DOCS_PATH, apiDocsUrl, backendAddressLabel, backendPortLabel } from "../src/backendStatus";
 
 describe("apiDocsUrl", () => {
   test("appends the Swagger UI path to the backend origin", () => {
@@ -35,5 +35,22 @@ describe("backendAddressLabel", () => {
 
   test("falls back to the raw value when the URL cannot be parsed", () => {
     expect(backendAddressLabel("not a url")).toBe("not a url");
+  });
+});
+
+describe("backendPortLabel", () => {
+  test("names the port a packaged build's status line shows", () => {
+    expect(backendPortLabel("http://127.0.0.1:55414")).toBe("55414");
+    expect(backendPortLabel("http://localhost:21930/api")).toBe("21930");
+    expect(backendPortLabel("http://[::1]:4317")).toBe("4317");
+  });
+
+  test("has no port to name when the URL carries none", () => {
+    expect(backendPortLabel("http://127.0.0.1")).toBeNull();
+    expect(backendPortLabel("https://api.example.test")).toBeNull();
+  });
+
+  test("has none to name when the URL cannot be parsed either", () => {
+    expect(backendPortLabel("not a url")).toBeNull();
   });
 });

@@ -412,3 +412,80 @@ describe("referencePlacement", () => {
     ).toEqual({ kind: "open" });
   });
 });
+
+describe("a click in the Dashboard", () => {
+  /*
+   * The hard rule of that tab: every passage — a note, a nested note, a pin's chip —
+   * is opened in a window of its own. It is where the library is browsed, not the
+   * page being read, so the tab never answers a click itself — not even for the PDF
+   * it happens to have open. The everyday case is the one that used to break: the
+   * reader has PDF Y up, browses PDF X's notes in the Dashboard, and follows note X₁'s
+   * nested reference to note Y₁. The reference names Y, which is open here, so the
+   * click used to be answered "here" and pulled the tab into the PDF view. The rule
+   * is about the document, not the kind of passage, so a chip naming a pin of Y is
+   * answered exactly the same.
+   */
+  const live = ["main", "notes", "viewer-note-a", "viewer-doc-7"];
+  const exclude = ["main"];
+  /** A viewer window's line, as publishing its document leaves it. */
+  const line = (label: string, filePath: string, usedAt = 1000): OpenViewer => ({
+    label,
+    filePath,
+    usedAt,
+  });
+
+  test("note X₁'s reference to note Y₁ opens a window, not Y's PDF view", () => {
+    // PDF Y is the document in front of the reader. Without `selfMayAnswer` the tab
+    // would be told to stand on Y₁ itself, which is the bug this rule closes.
+    expect(
+      referencePlacement({
+        filePath: "/Y.pdf",
+        self: { label: "main", filePath: "/Y.pdf" },
+        viewers: [line("main", "/Y.pdf")],
+        live,
+        exclude,
+      }),
+    ).toEqual({ kind: "open" });
+  });
+
+  test("a subwindow that already has Y₁'s document is used instead of a second", () => {
+    // One subwindow per document: the rule still keeps a PDF from being stacked.
+    expect(
+      referencePlacement({
+        filePath: "/Y.pdf",
+        self: { label: "main", filePath: "/Y.pdf" },
+        viewers: [line("main", "/Y.pdf"), line("viewer-doc-7", "/Y.pdf")],
+        live,
+        exclude,
+      }),
+    ).toEqual({ kind: "window", label: "viewer-doc-7" });
+  });
+
+  test("note X₁ itself opens a window: X is not the document on screen", () => {
+    expect(
+      referencePlacement({
+        filePath: "/X.pdf",
+        self: { label: "main", filePath: "/Y.pdf" },
+        viewers: [line("main", "/Y.pdf")],
+        live,
+        exclude,
+      }),
+    ).toEqual({ kind: "open" });
+  });
+
+  test("a subwindow never gets a second window on its own document", () => {
+    // The Dashboard tab exists in subwindows too. There the tab's own window *is*
+    // that document's one window, so the click raises it and stands on the strip
+    // rather than opening another copy of the same PDF — the rule that a PDF never
+    // gets two subwindows outranks "the tab never answers itself".
+    expect(
+      referencePlacement({
+        filePath: "/Y.pdf",
+        self: { label: "viewer-doc-7", filePath: "/Y.pdf" },
+        viewers: [line("viewer-doc-7", "/Y.pdf")],
+        live,
+        exclude,
+      }),
+    ).toEqual({ kind: "here" });
+  });
+});

@@ -23,6 +23,15 @@
  * shows nothing of that passage, but the words are how that card is found. A term
  * may sit in either place.
  *
+ * The writing of the pins a note *names* is searched too, because the card shows it
+ * where the `[annotation:<id>]` stands. A reader who remembers the words pinned in
+ * the margin rather than the words of the note itself can then still find the card.
+ * Only the pins the note names: a pin on the note's page belongs to the page, not to
+ * every note standing on it, so it is the reference that makes it this note's text.
+ * `annotationSearch.ts` builds that map; this module only decides what counts as a
+ * match, and takes the writings as a resolver the caller supplies, so it stays free
+ * of both the store and the request that fills it.
+ *
  * Kept free of React and the DOM so the rule can be tested on its own.
  */
 import { markdownText } from "./notesText";
@@ -72,11 +81,17 @@ function normalize(text: string): string {
 /**
  * Does one note contain every term?
  *
- * The remark is searched raw, then the highlighted passage, then the remark as it
- * reads. The passage is plain text, so it is cheaper than flattening and it is
- * the only text a highlight with no remark has. A term may be answered by either
- * place: `band` in the passage and `strip` in the remark is one match. A quoted
- * phrase has to sit wholly in one of them.
+ * The remark is searched raw, then the passage it was saved over, then the writing
+ * of the pins it names, then the remark as it reads. The passage is plain text and a
+ * pin's writing only needs its markdown taken off, so both are cheaper than
+ * flattening the remark, and they are the only text a highlight with no remark, or a
+ * pin the note never quotes in prose, has. A term may be answered by any of them:
+ * `band` in the passage and `strip` in the remark is one match. A quoted phrase has
+ * to sit wholly in one of them, never split across two.
+ *
+ * `annotations` is the writing of the pins the note names (`noteAnnotationTexts`),
+ * raw markdown first and then as it reads, so a phrase the syntax splits is still
+ * found — the same second chance the remark gets.
  *
  * No terms means no filtering — an empty field keeps the whole list.
  */
@@ -84,6 +99,7 @@ export function noteMatchesQuery(
   markdown: string,
   terms: readonly string[],
   excerpt?: string | null,
+  annotations?: readonly string[] | null,
 ): boolean {
   if (terms.length === 0) return true;
 
@@ -97,10 +113,31 @@ export function noteMatchesQuery(
     if (missing.length === 0) return true;
   }
 
+  if (annotations && annotations.length > 0) {
+    missing = missingIn(annotations, missing);
+    if (missing.length === 0) return true;
+    // The pins' writing is markdown like the note's own, so it gets the note's two
+    // passes: as typed, then as it reads. Flattening is the expensive half, and a
+    // term that is already in the source never gets here.
+    missing = missingIn(annotations.map((text) => markdownText(text)), missing);
+    if (missing.length === 0) return true;
+  }
+
   // Only pay for the flattening when the raw text and the passage did not already
   // answer: most terms are ordinary words, and they are in the markdown as typed.
   const read = normalize(markdownText(markdown));
   return missing.every((term) => read.includes(term));
+}
+
+/**
+ * The terms that no one of these texts answers.
+ *
+ * A term counts as found when a single text holds it whole, which is what keeps a
+ * quoted phrase from matching by straddling two pins.
+ */
+function missingIn(texts: readonly string[], terms: readonly string[]): string[] {
+  const searched = texts.map(normalize);
+  return terms.filter((term) => !searched.some((text) => text.includes(term)));
 }
 
 /** The lists to draw, and the two numbers the tools row reports. */
@@ -118,6 +155,10 @@ export type FilteredNotes = {
 /**
  * Narrow a document's folders and unfiled notes to the ones a filter keeps.
  *
+ * `annotations` answers "what writing does this card show besides the note", and is
+ * asked once per note — `annotationSearch.ts` builds the index it reads from, and a
+ * caller with no index to give (a test, an export) simply leaves it out.
+ *
  * A folder with no matching note is left out rather than drawn empty: a heading
  * with nothing under it is not a result, and the reader can already see the
  * document has folders from the tools row. A folder whose notes all match is
@@ -131,6 +172,7 @@ export function filterNotes(
   folders: NoteFolderWithNotes[],
   unfiled: Note[],
   terms: readonly string[],
+  annotations?: (strip: Note) => readonly string[],
 ): FilteredNotes {
   const total =
     folders.reduce((count, folder) => count + folder.notes.length, 0) + unfiled.length;
@@ -139,12 +181,13 @@ export function filterNotes(
     return { folders, unfiled, matched: total, total };
   }
 
+  const matches = (strip: Note) =>
+    noteMatchesQuery(strip.remark, terms, strip.text_excerpt, annotations?.(strip));
+
   let matched = 0;
   const keptFolders: NoteFolderWithNotes[] = [];
   for (const folder of folders) {
-    const kept = folder.notes.filter((strip) =>
-      noteMatchesQuery(strip.remark, terms, strip.text_excerpt),
-    );
+    const kept = folder.notes.filter(matches);
     if (kept.length === 0) continue;
     matched += kept.length;
     keptFolders.push(
@@ -152,9 +195,7 @@ export function filterNotes(
     );
   }
 
-  const keptUnfiled = unfiled.filter((strip) =>
-    noteMatchesQuery(strip.remark, terms, strip.text_excerpt),
-  );
+  const keptUnfiled = unfiled.filter(matches);
   matched += keptUnfiled.length;
 
   return { folders: keptFolders, unfiled: keptUnfiled, matched, total };

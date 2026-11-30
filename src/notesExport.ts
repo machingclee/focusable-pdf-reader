@@ -25,7 +25,7 @@ import { noteReferenceIds } from "./noteReference";
 import { buildNotesHtml } from "./notesHtml";
 import { paintAnnotationsOnPage, parseStripAnnotations } from "./annotation";
 import { paintHighlightsOnPage, parseHighlights } from "./stripHighlight";
-import type { Note, NoteFolderWithNotes } from "./types/dto";
+import type { Annotation, Note, NoteFolderWithNotes } from "./types/dto";
 
 /**
  * How wide a strip picture is painted, in painted pixels.
@@ -61,6 +61,15 @@ export type NotesExportRequest = {
   folders: NoteFolderWithNotes[];
   /** Strips in no folder, in their own order. */
   unfiled: Note[];
+  /**
+   * The document's pins, when the host already has them.
+   *
+   * A note points at a pin with `[annotation:<id>]` and the file draws the writing
+   * where the reference stands. The strips' own `annotations` answer the pins on
+   * their pages, so this is a completion: a pin may stand on a page the export has
+   * no strip for, and a filtered list is not the whole document.
+   */
+  annotations?: readonly Annotation[];
 };
 
 export type NotesExportResult = {
@@ -172,6 +181,7 @@ export async function exportDocumentNotes(
       unfiled: request.unfiled,
       generatedAt: (options.now ?? Date.now)(),
       thumbnails: pictures,
+      annotations: request.annotations,
     }),
   );
 

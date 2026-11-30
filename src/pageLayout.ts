@@ -29,16 +29,6 @@ export function spreadStart(page: number, layout: PageLayout): number {
   return page - ((page - 1) % 2);
 }
 
-/**
- * The other page of the spread, when Two Pages has one.
- * The last page of an odd-length document is alone, so this is null.
- */
-export function spreadEnd(page: number, pageCount: number, layout: PageLayout): number | null {
-  if (layout !== "two") return null;
-  const end = spreadStart(page, layout) + 1;
-  return end <= pageCount ? end : null;
-}
-
 export function sameSpread(a: number, b: number, layout: PageLayout): boolean {
   if (layout !== "two") return a === b;
   return spreadStart(a, layout) === spreadStart(b, layout);

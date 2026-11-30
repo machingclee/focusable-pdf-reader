@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   ANNOTATION_REFERENCE_TAG,
   annotationReferenceIdOf,
+  annotationReferenceIds,
   annotationReferenceIsBlock,
   annotationReferenceMarkdown,
   rehypeAnnotationReferences,
@@ -36,6 +37,33 @@ describe("annotationReferenceMarkdown", () => {
     expect(annotationReferenceMarkdown(12)).toBe("[annotation:12]");
     expect(splitAnnotationReferences(annotationReferenceMarkdown(12))).toHaveLength(1);
     expect(annotationReferenceIdOf(splitAnnotationReferences(annotationReferenceMarkdown(12))[0])).toBe(12);
+  });
+});
+
+describe("annotationReferenceIds", () => {
+  test("names no pin in prose that points at none", () => {
+    expect(annotationReferenceIds("just a note about the band")).toEqual([]);
+    expect(annotationReferenceIds("[annotation: 12] is not a reference")).toEqual([]);
+  });
+
+  test("reads every reference, in the order the note names them", () => {
+    expect(annotationReferenceIds("see [annotation:12], then [annotation:3]")).toEqual([12, 3]);
+  });
+
+  test("names a pin once however often the note points at it", () => {
+    expect(annotationReferenceIds("[annotation:4] and again [annotation:4]")).toEqual([4]);
+  });
+
+  test("leaves out a reference the reader is showing as code", () => {
+    const fenced = "shown in the docs:\n\n```md\n[annotation:7]\n```\n\nthe real one is [annotation:2]";
+    expect(annotationReferenceIds(fenced)).toEqual([2]);
+    expect(annotationReferenceIds("write `[annotation:9]` to point at it")).toEqual([]);
+  });
+
+  test("still reads a reference the note is only holding in a line of prose", () => {
+    // The pass also leaves a link's label literal; the filter is deliberately the
+    // cheap read, and the reader typed the id there (see `annotationReferenceIds`).
+    expect(annotationReferenceIds("[annotation:5](https://example.com)")).toEqual([5]);
   });
 });
 

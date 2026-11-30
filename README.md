@@ -80,6 +80,7 @@ Local builds are ad-hoc signed, which is enough to run the app on this machine. 
 | Annotation tool (pin text anywhere) | `A`, or right-click → Add annotation (in the strip) / Add annotation here (on the page) |
 | Edit an annotation | double-click the pin (in place), or right-click → Edit with preview |
 | Annotation text size | right-click the pin → the Text size slider (per pin, 5–13 pt, 9 pt at the middle) |
+| Copy a note as a picture | right-click the note card → Copy as PNG (pastes into any app) |
 | Step back one layer (strip → event log → menu → find → notes column) | `Esc` |
 | Zoom in / out, fit width | `⌘+` / `⌘-`, `⌘0` |
 | Strip taller / shorter | `]` / `[` |

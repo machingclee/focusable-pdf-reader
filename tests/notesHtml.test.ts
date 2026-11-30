@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { buildNotesHtml, escapeHtml, renderNoteMarkdown } from "../src/notesHtml";
 import { ANNOTATION_INK } from "../src/annotation";
-import type { Note, NoteFolderWithNotes } from "../src/types/dto";
+import type { Annotation, Note, NoteFolderWithNotes } from "../src/types/dto";
 
 /** A strip with only the fields the export reads filled in. */
 function strip(id: number, page: number, remark: string, extra: Partial<Note> = {}): Note {
@@ -24,6 +24,28 @@ function strip(id: number, page: number, remark: string, extra: Partial<Note> = 
     created_at: new Date(2026, 10, 20, 14, 30, 0).getTime(),
     ...extra,
   };
+}
+
+/** One pin as the document's annotation list answers it. */
+function pin(id: number, page: number, text: string): Annotation {
+  return {
+    id,
+    pdf_document_id: 1,
+    page_number: page,
+    x: 40,
+    y: 120,
+    width: 150,
+    font_size: 9,
+    text,
+    created_at: new Date(2026, 10, 20, 14, 30, 0).getTime(),
+  };
+}
+
+/** A strip's `annotations` column: the pins on its page, in the shape the row keeps. */
+function pinsOnPage(pins: Annotation[]): string {
+  return JSON.stringify(
+    pins.map(({ id, x, y, width, text }) => ({ id, x, y, width, text })),
+  );
 }
 
 function folder(id: number, name: string, strips: Note[]): NoteFolderWithNotes {
@@ -594,5 +616,223 @@ describe("buildNotesHtml", () => {
     expect(html).toContain("No folder");
     // Nothing to count as a folder, and the head does not pretend otherwise.
     expect(html).not.toContain("<span>0 folders</span>");
+  });
+});
+
+describe("a note's `[annotation:<id>]`", () => {
+  test("draws the pin where it stands on its own line, with what it says", () => {
+    const html = buildNotesHtml({
+      ...plain,
+      folders: [
+        folder(1, "Read", [
+          strip(11, 20, "Compare:\n\n[annotation:26]\n\nwith the margin.", {
+            annotations: pinsOnPage([pin(26, 20, "the **pinned** words")]),
+          }),
+        ]),
+      ],
+      unfiled: [],
+    });
+    // The reference stops being syntax and becomes the pin it names — the same thing
+    // a nested note does with the note it names.
+    expect(html).not.toContain("[annotation:26]");
+    expect(html).toContain('<div class="ann-ref">');
+    expect(html).toContain("Annotation 26");
+    expect(html).toContain("Page 20");
+    // The writing is markdown, so it is rendered rather than flattened: the emphasis
+    // the reader typed is emphasis here.
+    expect(html).toContain("<strong>pinned</strong>");
+    // The note is still a note around it: a reference replaces itself, not the card.
+    expect(html).toContain("Compare:");
+    expect(html).toContain("with the margin.");
+  });
+
+  test("keeps a reference inside a sentence a pill, with the pin's words in its tooltip", () => {
+    const html = buildNotesHtml({
+      ...plain,
+      folders: [
+        folder(1, "Read", [
+          strip(11, 20, "As [annotation:26] says.", {
+            annotations: pinsOnPage([pin(26, 20, "the pinned words")]),
+          }),
+        ]),
+      ],
+      unfiled: [],
+    });
+    expect(html).toContain('<span class="ann-ref-chip"');
+    expect(html).not.toContain('<div class="ann-ref">');
+    expect(html).toContain('<span class="ann-ref-label">Annotation 26</span>');
+    expect(html).toContain('<span class="ann-ref-page">p.20</span>');
+    // A card in the middle of a sentence would break the sentence: the pin's words
+    // wait in the tooltip instead.
+    expect(html).toContain("As ");
+    expect(html).toContain("says.");
+    expect(html).toContain("the pinned words");
+  });
+
+  test("answers a pin on a page this export has no strip for, from the document's list", () => {
+    const html = buildNotesHtml({
+      ...plain,
+      folders: [folder(1, "Read", [strip(11, 20, "As [annotation:31] puts it.", {})])],
+      unfiled: [],
+      annotations: [pin(31, 44, "from a page without a note")],
+    });
+    // The strips carry the pins on their own pages; a pin elsewhere is answered by
+    // the list the host already had in hand.
+    expect(html).toContain('<span class="ann-ref-page">p.44</span>');
+    expect(html).toContain("from a page without a note");
+  });
+
+  test("answers a pin a folded strip carries, though the file does not list that strip", () => {
+    const html = buildNotesHtml({
+      ...plain,
+      folders: [
+        folder(1, "Read", [
+          strip(11, 20, "The [annotation:52] is over there."),
+          strip(12, 21, "Folded away.", {
+            expanded: false,
+            annotations: pinsOnPage([pin(52, 21, "on the folded card's page")]),
+          }),
+        ]),
+      ],
+      unfiled: [],
+    });
+    expect(html).toContain("on the folded card&#39;s page");
+    expect(html).not.toContain('id="strip-12"');
+  });
+
+  test("renders the pin's writing as the markdown it is, math included", () => {
+    const html = buildNotesHtml({
+      ...plain,
+      folders: [
+        folder(1, "Read", [
+          strip(11, 20, "[annotation:26]", {
+            annotations: pinsOnPage([pin(26, 20, "$a^2$ in the margin")]),
+          }),
+        ]),
+      ],
+      unfiled: [],
+    });
+    expect(html).toContain('class="ann-ref-body markdown-body"');
+    expect(html).toContain('class="katex');
+    // Math only in a pin still has to fetch KaTeX, exactly as math in a note does.
+    expect(html).toContain("katex.min.css");
+  });
+
+  test("leaves the syntax alone in a fenced block, as the app does", () => {
+    const html = buildNotesHtml({
+      ...plain,
+      folders: [folder(1, "Read", [strip(11, 20, "```md\n[annotation:26]\n```")])],
+      unfiled: [],
+    });
+    expect(html).toContain("[annotation:26]");
+    expect(html).not.toContain('class="ann-ref');
+  });
+
+  test("does not follow a reference inside a pin's own writing", () => {
+    // A pin's writing is drawn without a reference pass: a pin that named another
+    // pin would otherwise be a card inside a card, and one that named itself would
+    // never finish. Same rule as the app's own card.
+    const html = buildNotesHtml({
+      ...plain,
+      folders: [
+        folder(1, "Read", [
+          strip(11, 20, "[annotation:26]", {
+            annotations: pinsOnPage([
+              pin(26, 20, "see [annotation:27] too"),
+              pin(27, 20, "the pin that waits inside a card"),
+            ]),
+          }),
+        ]),
+      ],
+      unfiled: [],
+    });
+    expect(html).toContain("see [annotation:27] too");
+    expect(html).toContain("Annotation 26");
+    expect(html).not.toContain("Annotation 27");
+  });
+
+  test("says when a pin is not in this export, instead of showing the syntax", () => {
+    const html = buildNotesHtml({
+      ...plain,
+      folders: [folder(1, "Read", [strip(11, 20, "[annotation:404]")])],
+      unfiled: [],
+    });
+    expect(html).toContain("Annotation 404 is not in this export");
+    expect(html).not.toContain("[annotation:404]");
+  });
+
+  test("a pin the file cannot answer keeps the shape of one it can, in a sentence", () => {
+    const html = buildNotesHtml({
+      ...plain,
+      folders: [folder(1, "Read", [strip(11, 20, "as [annotation:404] shows")])],
+      unfiled: [],
+    });
+    expect(html).toContain('<span class="ann-ref-line is-inline"');
+    expect(html).toContain("Annotation 404");
+    expect(html).not.toContain("[annotation:404]");
+  });
+
+  test("draws the reference in the app's own card palette", () => {
+    const html = buildNotesHtml({ ...plain, folders: [], unfiled: [] });
+    // The file is opened outside the app, so the sheet carries the app's values by
+    // hand: a reference is the card's faint neutral sheet with one blue accent, the
+    // way the notes column draws it (`--note-ref-*` and `.ann-ref` in App.css) — not
+    // a blue wash and not the file's own accent colour.
+    expect(html).toContain("--note-ref-surface: rgba(0, 0, 0, 0.055)");
+    expect(html).toContain("--note-ref-line: rgba(0, 0, 0, 0.16)");
+    expect(html).toContain("--note-ref-warning: #9b3b32");
+    expect(html).toMatch(/\.ann-ref\s*\{[^}]*border:\s*1px solid var\(--note-ref-line\)/);
+    expect(html).toMatch(/\.ann-ref\s*\{[^}]*background:\s*var\(--note-ref-surface\)/);
+    expect(html).toMatch(/\.ann-ref-icon\s*\{[^}]*color:\s*var\(--annotation-ink\)/);
+    expect(html).toMatch(/\.ann-ref-line\s*\{[^}]*color:\s*var\(--note-ref-warning\)/);
+  });
+
+  test("draws a nested note's page band exactly as a normal card's", () => {
+    const picture = "data:image/png;base64,iVBORw0KGgo=";
+    const html = buildNotesHtml({
+      ...plain,
+      folders: [
+        folder(1, "Read", [
+          strip(11, 20, "Above, and inside: [note:12]"),
+          strip(12, 21, "The note drawn inside note 11.", { expanded: false }),
+        ]),
+      ],
+      unfiled: [],
+      thumbnails: new Map([[11, picture], [12, picture]]),
+    });
+    // Both bands are the same figure, so the nested one is the same slice of paper.
+    expect(html.match(/class="strip-picture"/g)?.length).toBe(2);
+    // A nested note is drawn inside the parent note's markdown body, where the
+    // markdown picture rules would frame its band — a radius, a shadow, a max width —
+    // while a normal card's band runs flat and edge to edge. The band rules have to
+    // outrank those, or the same page reads as two different pictures.
+    expect(html).toMatch(
+      /\.markdown-body \.strip-picture > img\s*\{[^}]*border-radius:\s*0/,
+    );
+    expect(html).toMatch(/\.markdown-body \.strip-picture > img\s*\{[^}]*box-shadow:\s*none/);
+    expect(html).toMatch(/\.markdown-body \.strip-picture > img\s*\{[^}]*max-width:\s*none/);
+    // The card's captions keep the card's rhythm inside that markdown body too.
+    expect(html).toMatch(/\.markdown-body \.nested-meta\s*\{[^}]*margin:\s*0\.35em 0 0/);
+  });
+
+  test("draws a note's markdown in the card palette, not a page's", () => {
+    const html = buildNotesHtml({ ...plain, folders: [], unfiled: [] });
+    // A note is the app's card: a link is ink with a line under it, and a code span,
+    // a fence, a quote and a table rule are the card's own faint inks — the washes in
+    // `.notes-card-markdown` (App.css), not the file's blue accent or a white fill.
+    expect(html).toMatch(/\.markdown-body a\s*\{[^}]*color:\s*inherit/);
+    expect(html).toContain("--note-code: rgba(0, 0, 0, 0.08)");
+    expect(html).toContain("--note-pre: rgba(0, 0, 0, 0.07)");
+    expect(html).toContain("--note-quote-rule: rgba(0, 0, 0, 0.24)");
+    expect(html).toContain("--note-grid: rgba(0, 0, 0, 0.18)");
+    expect(html).toMatch(/\.markdown-body code\s*\{[^}]*background:\s*var\(--note-code\)/);
+    expect(html).toMatch(/\.markdown-body pre\s*\{[^}]*background:\s*var\(--note-pre\)/);
+    expect(html).toMatch(
+      /\.markdown-body blockquote\s*\{[^}]*border-left:\s*3px solid var\(--note-quote-rule\)/,
+    );
+    // The card's washes are inks on green, so the card keeps no white or grey frame.
+    expect(html).not.toContain("accent-color: #2563eb");
+    // A nested note is the app's sheet on the card: darker than the card, not lighter.
+    expect(html).toMatch(/\.nested-note\s*\{[^}]*background:\s*var\(--note-ref-surface\)/);
   });
 });

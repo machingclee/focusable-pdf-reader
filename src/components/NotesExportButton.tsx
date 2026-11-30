@@ -21,7 +21,7 @@
  */
 import { useCallback, useState } from "react";
 import { FileDown } from "lucide-react";
-import type { Note, NoteFolderWithNotes } from "../types/dto";
+import type { Annotation, Note, NoteFolderWithNotes } from "../types/dto";
 
 export type NotesExportButtonProps = {
   /** The document's name, as it will appear in the file's title. */
@@ -31,6 +31,15 @@ export type NotesExportButtonProps = {
   folders: NoteFolderWithNotes[];
   /** Strips in no folder: part of the export too. */
   unfiled: Note[];
+  /**
+   * The document's pins, when the surface has them.
+   *
+   * A note points at a pin with `[annotation:<id>]`, and the file draws the writing
+   * where the reference stands. The strips carry the pins on their own pages, so
+   * this only has to answer the rest — a pin on a page with no strip, or on one the
+   * filter is hiding from this export.
+   */
+  annotations?: readonly Annotation[];
   /** Page-level status line: what happened, or why it did not. */
   onStatus?: (message: string) => void;
 };
@@ -49,6 +58,7 @@ export function NotesExportButton({
   filePath,
   folders,
   unfiled,
+  annotations,
   onStatus,
 }: NotesExportButtonProps) {
   const [state, setState] = useState<ExportState>({ status: "idle" });
@@ -63,7 +73,7 @@ export function NotesExportButton({
     try {
       const { exportDocumentNotes } = await import("../notesExport");
       const result = await exportDocumentNotes(
-        { documentName, filePath, folders, unfiled },
+        { documentName, filePath, folders, unfiled, annotations },
         {
           onProgress: ({ done, total }) => setState({ status: "working", done, total }),
         },
@@ -76,7 +86,7 @@ export function NotesExportButton({
     } finally {
       setState({ status: "idle" });
     }
-  }, [documentName, filePath, folders, strips, unfiled, onStatus, working]);
+  }, [annotations, documentName, filePath, folders, strips, unfiled, onStatus, working]);
 
   return (
     <button

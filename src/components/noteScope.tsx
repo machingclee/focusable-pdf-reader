@@ -24,22 +24,28 @@ import { createContext, useContext, useMemo, type ReactNode } from "react";
 import type { AnnotationWithDocument, NoteWithDocument } from "../types/dto";
 
 /**
- * Show a referenced note in the list that holds it.
+ * Show a referenced note where its host shows notes.
  *
- * The handler belongs to the list, not to the reference component: only a list
- * knows where the referred card is, whether its folder is open, and how to put it
- * on the reading line. Where there is no list — the note popup's preview — there is
- * no handler, and a reference stays a thing to read rather than a thing to press.
+ * The handler belongs to the host, not to the reference component: only a host knows
+ * where the referred note belongs. The docked column's host shows it where its
+ * document is — the card on the reading line when the note is in the PDF being read,
+ * a viewer window on it otherwise — while the Dashboard tab's host always opens a
+ * window, since the tab is where the library is browsed rather than the page read.
+ * Where there is no host — the note popup's preview — there is no handler, and a
+ * reference stays a thing to read rather than a thing to press.
  */
 export type NoteReveal = (strip: NoteWithDocument) => void;
 
 /**
  * Scroll a PDF viewer onto the pin a referenced annotation names.
  *
- * One function for every view, because the answer is the same everywhere: the
- * viewer that has that document scrolls itself so the pin sits on the reading
- * line — a fifth of the way down the page area — and rings it once. A window is
- * opened only when no viewer has the document. Null where the host has no viewer.
+ * One function for every view, because the answer is the same everywhere: a viewer
+ * that has that document scrolls itself so the pin sits on the reading line — a fifth
+ * of the way down the page area — and rings it once, and a window is opened on it only
+ * when no window has the document. A host browsing the library instead of reading a
+ * page — the Dashboard tab — never answers its own click, for a reason that is the
+ * note reference's too: the pin is shown in a window of its own rather than by taking
+ * the tab to the PDF view. Null where the host has no viewer.
  */
 export type AnnotationReveal = (annotation: AnnotationWithDocument) => void;
 

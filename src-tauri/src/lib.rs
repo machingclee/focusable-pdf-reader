@@ -318,6 +318,54 @@ fn read_clipboard_image() -> Option<ClipboardImageData> {
     })
 }
 
+/// The note picture as RGBA pixels, from the PNG the webview encoded.
+///
+/// Split out of the command so it can be tested: decoding is the half that can be
+/// wrong in a way the reader only sees as "could not copy" (a truncated bridge
+/// payload, an encoder that answered something else), and a clipboard is not part of
+/// a test machine.
+fn decode_note_picture(data: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
+    let picture = image::load_from_memory_with_format(data, image::ImageFormat::Png)
+        .map_err(|error| format!("could not read the note picture: {error}"))?
+        .to_rgba8();
+    let (width, height) = picture.dimensions();
+    Ok((width as usize, height as usize, picture.into_raw()))
+}
+
+/// Put a PNG on the system clipboard as an image.
+///
+/// "Copy as PNG" on a note card paints the card in the webview and hands the
+/// encoded picture here, rather than writing the clipboard from the webview.
+/// `navigator.clipboard.write` needs a permission the desktop webview does not
+/// always grant and fails silently when it does not, so the reader would be told
+/// "copied" and pasted nothing. Going through the shell is the same road the
+/// clipboard is already read on (`read_clipboard_image`), and it answers whether
+/// the picture actually landed.
+///
+/// The bytes are the PNG the canvas produced, not raw pixels: a card is a page
+/// picture plus its note, and the picture alone is megabytes of RGBA that would
+/// have to cross the webview bridge. It crosses as the request's **raw body** —
+/// `tauri::ipc::Request` — rather than as a JSON argument, which is what would turn
+/// every byte into a number in a string. Decoding the PNG here is what keeps the
+/// crossing small.
+#[tauri::command]
+fn write_clipboard_image(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("the note picture did not arrive as bytes".into());
+    };
+    let (width, height, bytes) = decode_note_picture(data)?;
+
+    let mut clipboard = arboard::Clipboard::new()
+        .map_err(|error| format!("could not open the clipboard: {error}"))?;
+    clipboard
+        .set_image(arboard::ImageData {
+            width,
+            height,
+            bytes: std::borrow::Cow::Owned(bytes),
+        })
+        .map_err(|error| format!("could not put the picture on the clipboard: {error}"))
+}
+
 /// Read plain text from the system clipboard.
 ///
 /// Paste in a note editor is handled as one key, image first and text
@@ -371,7 +419,8 @@ pub fn run() {
             get_images_dir,
             save_pasted_image,
             read_clipboard_image,
-            read_clipboard_text
+            read_clipboard_text,
+            write_clipboard_image
         ])
         // Closing a window closes the notes column it popped out, and closing
         // the original window also closes the note-reference viewers it opened.
@@ -482,7 +531,9 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{companion_labels, parse_ready_line};
+    use image::ImageEncoder;
+
+    use super::{companion_labels, decode_note_picture, parse_ready_line};
 
     #[test]
     fn closing_the_original_window_keeps_other_copies() {
@@ -540,5 +591,43 @@ mod tests {
         ] {
             assert_eq!(parse_ready_line(line), None, "line: {line:?}");
         }
+    }
+
+    /// A 3×2 PNG with known pixels: one red, one green, the rest black.
+    fn note_picture() -> Vec<u8> {
+        let mut pixels = vec![0u8; 3 * 2 * 4];
+        pixels[0..4].copy_from_slice(&[255, 0, 0, 255]);
+        pixels[4..8].copy_from_slice(&[0, 255, 0, 255]);
+        let picture = image::RgbaImage::from_raw(3, 2, pixels).expect("3×2 of RGBA");
+        let mut png = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png)
+            .write_image(
+                picture.as_raw(),
+                picture.width(),
+                picture.height(),
+                image::ExtendedColorType::Rgba8,
+            )
+            .expect("the test picture encodes");
+        png
+    }
+
+    #[test]
+    fn decodes_a_png_into_rgba() {
+        let png = note_picture();
+        let (width, height, bytes) = decode_note_picture(&png).expect("the picture decodes");
+        assert_eq!((width, height), (3, 2));
+        // Four bytes a pixel, in the clipboard's own order: a picture handed to
+        // `set_image` with the wrong stride is a smear rather than an error.
+        assert_eq!(bytes.len(), 3 * 2 * 4);
+        assert_eq!(&bytes[0..4], &[255, 0, 0, 255]);
+        assert_eq!(&bytes[4..8], &[0, 255, 0, 255]);
+    }
+
+    #[test]
+    fn rejects_bytes_that_are_not_a_png() {
+        // What a payload cut off by the bridge looks like — and the one failure the
+        // reader hears about, so the message has to name the picture.
+        let error = decode_note_picture(b"not a png").expect_err("that is not a picture");
+        assert!(error.contains("could not read the note picture"), "{error}");
     }
 }

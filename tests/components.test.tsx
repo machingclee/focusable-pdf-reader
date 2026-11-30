@@ -7,6 +7,7 @@
  * not decoration. `App` itself needs a Tauri webview and a backend, so these are
  * the pieces that can be rendered without either.
  */
+import { Children, type ReactElement, type ReactNode } from "react";
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Provider } from "react-redux";
@@ -17,6 +18,7 @@ import appSlice from "../src/store/slices/appSlice";
 import viewerReducer, {
   initialViewerState,
   viewerInitialized,
+  pageShown,
 } from "../src/store/slices/viewerSlice";
 import documentReducer, {
   documentOpened,
@@ -27,6 +29,11 @@ import searchReducer from "../src/store/slices/searchSlice";
 import { baseApi } from "../src/store/api/baseApi";
 import { EmptyDocument } from "../src/components/stage/EmptyDocument";
 import { DisplayStripMenu } from "../src/components/stage/DisplayStripMenu";
+import { ContextMenuSeparator } from "../src/components/ContextMenu";
+import {
+  StripContextMenu,
+  type StripContextMenuProps,
+} from "../src/components/StripContextMenu";
 import { RemarkLayer } from "../src/components/stage/RemarkLayer";
 import type { Note } from "../src/types/dto";
 
@@ -118,6 +125,20 @@ describe("PdfToolbar with a document", () => {
     expect(html).not.toContain("No document open");
     // With a document, the controls that need one are live.
     expect(html).not.toContain('disabled="" aria-label="Zoom out"');
+  });
+
+  test("two pages reads as the page and the total, not the spread's second page", () => {
+    const store = testStore();
+    store.dispatch(documentOpened({ path: "/library/a.pdf", name: "a.pdf", pageCount: 28 }));
+    store.dispatch(
+      viewerInitialized(initialViewerState({ pageLayout: "two", railOpen: true, stripHeight: 160, stripBlur: 5 })),
+    );
+    store.dispatch(pageShown(11));
+    const html = renderToolbar(store);
+    expect(html).toContain('value="11"');
+    expect(html).toContain('class="page-jump-total">/ 28');
+    // The facing page used to be named beside the current one ("11 – 12 / 28").
+    expect(html).not.toContain("–");
   });
 });
 
@@ -231,5 +252,56 @@ describe("DisplayStripMenu", () => {
     const html = renderToStaticMarkup(<DisplayStripMenu {...base} updating={false} />);
     expect(html).not.toContain("Add annotation");
     expect(html).toContain("Toggle highlight");
+  });
+});
+
+/**
+ * A note's menu, read as the list of items it offers.
+ *
+ * Not rendered: the shell portals its items to the window's body, which
+ * `renderToStaticMarkup` cannot see, and which `bun test` has no DOM for. The items
+ * are read off the element the component hands the shell instead — which is what
+ * the order under test *is*.
+ */
+describe("StripContextMenu", () => {
+  /** Each item as it reads, with a separator written as `|`. */
+  function entries(overrides: Partial<StripContextMenuProps> = {}): string[] {
+    const menu = StripContextMenu({
+      x: 10,
+      y: 20,
+      currentFolderId: null,
+      folders: [],
+      onMove: () => { },
+      onCopyReference: () => { },
+      onCopyImage: () => { },
+      onEditMarkdown: () => { },
+      onDelete: () => { },
+      onClose: () => { },
+      ...overrides,
+    });
+    return Children.toArray(menu.props.children).map((item) => {
+      if (typeof item === "string") return item;
+      const element = item as ReactElement<{ children?: ReactNode; label?: string }>;
+      if (element.type === ContextMenuSeparator) return "|";
+      // The delete item reads its label from a prop (it arms itself), the rest from
+      // their text.
+      return String(element.props.children ?? element.props.label ?? "");
+    });
+  }
+
+  test("the two copies are offered one under the other", () => {
+    // A note leaves the app two ways: as `[note:<id>]`, to point another note at it,
+    // and as a picture, to paste anywhere else. They are a pair, so the picture sits
+    // immediately under the reference rather than below the separator.
+    expect(entries().slice(0, 3)).toEqual(["Copy as reference", "Copy as PNG", "|"]);
+  });
+
+  test("nothing that changes the note comes before them", () => {
+    // What is above the first separator is what a copy is: the rest of the menu
+    // edits the note, moves it or deletes it.
+    const offered = entries();
+    expect(offered.indexOf("Copy as PNG")).toBeLessThan(offered.indexOf("Edit with preview"));
+    expect(offered.indexOf("Copy as PNG")).toBeLessThan(offered.indexOf("Delete note"));
+    expect(offered.at(-1)).toBe("Delete note");
   });
 });

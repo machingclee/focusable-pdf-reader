@@ -32,7 +32,7 @@ import rehypeRaw from "rehype-raw";
 import rehypeHighlight from "rehype-highlight";
 import rehypeKatex from "rehype-katex";
 import rehypeStringify from "rehype-stringify";
-import { noteSummary } from "./notesText";
+import { markdownText, noteSummary } from "./notesText";
 import {
   annotationFontPt,
   annotationLinePt,
@@ -45,8 +45,14 @@ import {
   noteReferenceIdOf,
   rehypeNoteReferences,
 } from "./noteReference";
+import {
+  ANNOTATION_REFERENCE_TAG,
+  annotationReferenceIdOf,
+  annotationReferenceIsBlock,
+  rehypeAnnotationReferences,
+} from "./annotationReference";
 import type { HastNode } from "./markdown/toc";
-import type { Note, NoteFolderWithNotes } from "./types/dto";
+import type { Annotation, Note, NoteFolderWithNotes } from "./types/dto";
 
 export type NotesHtmlInput = {
   /** The document's name, as the notes list shows it. */
@@ -63,7 +69,20 @@ export type NotesHtmlInput = {
    * an error: a moved PDF still exports its notes, just without the pictures.
    */
   thumbnails?: ReadonlyMap<number, string>;
+  /**
+   * The document's pins, when the host already has them.
+   *
+   * A note points at a pin with `[annotation:<id>]`, and the file draws what the
+   * pin says where the reference stands. The strips' own `annotations` answer the
+   * pins on their pages (`annotationsForExport`), so this is a completion rather
+   * than the source: a pin may stand on a page this export has no strip for —
+   * folded, filtered out of the list, or never saved as a strip at all.
+   */
+  annotations?: readonly Annotation[];
 };
+
+/** One pin as a reference can draw it: what it says, and the page it stands on. */
+export type AnnotationWriting = Pick<Annotation, "id" | "page_number" | "text">;
 
 /* ── Escaping and formatting ──────────────────────────────────────────────── */
 
@@ -119,7 +138,7 @@ const noteProcessor = unified()
   .use(rehypeRaw)
   .use(rehypeHighlight)
   .use(rehypeKatex)
-  .use(rehypeEmbedNestedNotes)
+  .use(rehypeEmbedReferences)
   .use(rehypeStringify, { allowDangerousHtml: true })
   .freeze();
 
@@ -134,6 +153,8 @@ const noteProcessor = unified()
 export type NoteRenderContext = {
   notes: ReadonlyMap<number, Note>;
   thumbnails?: ReadonlyMap<number, string>;
+  /** The pins a `[annotation:<id>]` may name, by id. */
+  annotations?: ReadonlyMap<number, AnnotationWriting>;
   /** Notes already being drawn on the way here, so a note that points at itself stops. */
   chain?: readonly number[];
 };
@@ -143,8 +164,11 @@ export type NoteRenderContext = {
  *
  * A note that cannot be parsed must not cost the reader the other fifty, so a
  * failure falls back to the note's own text rather than throwing out of the
- * export. With a context, each `[note:<id>]` is drawn as that note, full width;
- * without one the reference stays text, only its dragged width removed.
+ * export. With a context, each `[note:<id>]` is drawn as that note, full width,
+ * and each `[annotation:<id>]` as the pin it names; without one the references
+ * stay the text the reader typed, only the dragged width removed — which is the
+ * shape a pin's own writing is drawn in, for the reason `AnnotationReference`
+ * gives: a reference inside a pin that pointed back at the pin would be a chain.
  */
 export function renderNoteMarkdown(markdown: string, context?: NoteRenderContext): string {
   // A nested note fills the page. The width it was dragged to belongs to the
@@ -161,29 +185,43 @@ export function renderNoteMarkdown(markdown: string, context?: NoteRenderContext
 }
 
 /**
- * Turn `[note:<id>]` into the note it names, once the markdown is a tree.
+ * Turn `[note:<id>]` and `[annotation:<id>]` into what they name, once the
+ * markdown is a tree.
  *
- * Runs only when a render was given the document's notes. A reference in a
- * code block stays the characters the reader typed: the pass that finds
- * references leaves those nodes alone.
+ * Runs only when a render was given the document's notes. A reference in a code
+ * block stays the characters the reader typed: the passes that find references
+ * leave those nodes alone.
  */
-function rehypeEmbedNestedNotes() {
+function rehypeEmbedReferences() {
   return (tree: HastNode, file: { data: Record<string, unknown> }) => {
     const context = file.data.noteContext as NoteRenderContext | undefined;
     if (!context) return;
     rehypeNoteReferences()(tree);
-    embedNoteReferences(tree, context);
+    rehypeAnnotationReferences()(tree);
+    embedReferences(tree, context);
   };
 }
 
-function embedNoteReferences(node: HastNode, context: NoteRenderContext): void {
+/**
+ * Every reference left in the tree, replaced by the HTML it stands for.
+ *
+ * Both are replaced here rather than by a component, because the file is read by
+ * a browser that knows nothing about this app: what a reference becomes has to be
+ * plain markup in the document, the same way a strip's picture does.
+ */
+function embedReferences(node: HastNode, context: NoteRenderContext): void {
   if (!node.children) return;
   node.children = node.children.map((child) => {
     if (child.type === "element" && child.tagName === NOTE_REFERENCE_TAG) {
       const id = noteReferenceIdOf(child);
       return { type: "raw", value: id === null ? "" : nestedNoteHtml(id, context) };
     }
-    embedNoteReferences(child, context);
+    if (child.type === "element" && child.tagName === ANNOTATION_REFERENCE_TAG) {
+      const id = annotationReferenceIdOf(child);
+      const block = annotationReferenceIsBlock(child);
+      return { type: "raw", value: id === null ? "" : annotationReferenceHtml(id, context, block) };
+    }
+    embedReferences(child, context);
     return child;
   });
 }
@@ -212,6 +250,108 @@ function nestedNoteHtml(id: number, context: NoteRenderContext): string {
     `<p class="nested-meta">Page ${note.page_number}</p>` +
     `</article>`
   );
+}
+
+/** How much of a pin's writing a reference's tooltip carries before it is cut. */
+const REFERENCE_TEASER_CHARS = 90;
+
+/**
+ * One `[annotation:<id>]`, drawn where the reader wrote it.
+ *
+ * The same two shapes the notes column draws (`AnnotationReference`): a pill when
+ * the reference rides a sentence, because a card there would break the sentence it
+ * belongs to, and a small card when it stands on its own line — the pin's name, the
+ * page, and the writing underneath, which is what a reader following a reference
+ * from prose wants to read before the page moves.
+ *
+ * The writing is drawn by the pipeline **without** a context, so a pin whose
+ * writing named a note or another pin keeps those characters instead of drawing a
+ * card inside a card — and a pin that named itself is a sentence rather than a
+ * chain. That is the rule the app's own card follows.
+ */
+function annotationReferenceHtml(id: number, context: NoteRenderContext, block: boolean): string {
+  const pin = context.annotations?.get(id);
+  if (!pin) return missingAnnotationHtml(id, block);
+
+  const label = `Annotation ${id}`;
+  const place = `Page ${pin.page_number}`;
+  const teaser = flattenTeaser(markdownText(pin.text), REFERENCE_TEASER_CHARS);
+  // The tooltip is all the pill can afford: a reference inside a sentence has no
+  // room to print the pin's words without pushing the sentence off its own line.
+  const title = teaser ? `${label} · ${place} — ${teaser}` : `${label} · ${place}`;
+
+  if (!block) {
+    return (
+      `<span class="ann-ref-chip" title="${escapeHtml(title)}">` +
+      ANNOTATION_ICON +
+      `<span class="ann-ref-label">${escapeHtml(label)}</span>` +
+      `<span class="ann-ref-page">p.${pin.page_number}</span>` +
+      `</span>`
+    );
+  }
+
+  const writing = pin.text.trim() ? renderNoteMarkdown(pin.text) : "";
+  return (
+    `<div class="ann-ref">` +
+    `<span class="ann-ref-head">` +
+    ANNOTATION_ICON +
+    `<span class="ann-ref-label">${escapeHtml(label)}</span>` +
+    `<span class="ann-ref-meta">${escapeHtml(place)}</span>` +
+    `</span>` +
+    (writing ? `<div class="ann-ref-body markdown-body">${writing}</div>` : "") +
+    `</div>`
+  );
+}
+
+/**
+ * A reference this file cannot answer, drawn as the reference it is.
+ *
+ * The export is one document's notes and a reference is cross-document by design
+ * (`annotationReference.ts`), so the pin it names may live in another PDF — or
+ * stand on a page whose strip this export does not have. The line says that much
+ * rather than leaving the reader with the syntax the note was written in, the same
+ * way a note that is not here is answered by `nested-missing`.
+ */
+function missingAnnotationHtml(id: number, block: boolean): string {
+  const label = `Annotation ${id}`;
+  const answer = `${label} is not in this export`;
+  return block
+    ? `<p class="ann-ref-line is-block">${escapeHtml(answer)}</p>`
+    : `<span class="ann-ref-line is-inline" title="${escapeHtml(answer)}">${escapeHtml(label)}</span>`;
+}
+
+/** The pin's words on one line and cut, so a tooltip stays a tooltip. */
+function flattenTeaser(text: string, limit: number): string {
+  const oneLine = text.replace(/\s+/g, " ").trim();
+  return oneLine.length > limit ? `${oneLine.slice(0, limit - 1)}…` : oneLine;
+}
+
+/**
+ * The pins a `[annotation:<id>]` in this file can be answered with, by id.
+ *
+ * Two sources, the same pair the notes column reads (`annotationSearch.ts`): the
+ * document's annotation list when the host passed one, and the pins the strips
+ * themselves carry — a strip hands over every pin on its page, so a note about a
+ * page answers its own references without a request. The list is read first, so
+ * where both hold a pin the row wins: it is the copy the app keeps refreshed.
+ */
+function annotationsForExport(
+  rows: readonly Annotation[] | undefined,
+  notes: readonly Note[],
+): ReadonlyMap<number, AnnotationWriting> {
+  const pins = new Map<number, AnnotationWriting>();
+  const add = (pin: AnnotationWriting) => {
+    if (!pins.has(pin.id)) pins.set(pin.id, pin);
+  };
+  for (const row of rows ?? []) add(row);
+  for (const note of notes) {
+    // A strip's `annotations` are the document's pins on that strip's page, so the
+    // page number comes from the strip rather than from the pin.
+    for (const pin of parseStripAnnotations(note.annotations)) {
+      add({ id: pin.id, page_number: note.page_number, text: pin.text });
+    }
+  }
+  return pins;
 }
 
 /* ── The document ─────────────────────────────────────────────────────────── */
@@ -252,6 +392,19 @@ const CHEVRON_ICON =
   '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" ' +
   'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
   '<path d="M9 5l7 7-7 7"/></svg>';
+
+/**
+ * The mark a reference wears, inline like the two above.
+ *
+ * The speech square the notes column puts beside "Annotation 12" — the same glyph
+ * (`MessageSquareText` in the app), so a pill in the file reads as the pill the
+ * reader clicked in the column rather than as another kind of link.
+ */
+const ANNOTATION_ICON =
+  '<svg class="ann-ref-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" ' +
+  'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/>' +
+  '<path d="M7 11h10"/><path d="M7 15h6"/><path d="M7 7h8"/></svg>';
 
 /**
  * The strips an export lists as their own cards.
@@ -385,6 +538,19 @@ function shareOf(part: number, whole: number, unit = "%"): string {
 }
 
 /**
+ * What the file needs in hand to draw a note, gathered once per export.
+ *
+ * Every card is rendered against the same three maps — the document's strips, the
+ * pictures painted for them, and the pins its references may name — so they travel
+ * together rather than as three arguments that are always passed as a set.
+ */
+type ExportIndex = {
+  notes: ReadonlyMap<number, Note>;
+  thumbnails?: ReadonlyMap<number, string>;
+  annotations: ReadonlyMap<number, AnnotationWriting>;
+};
+
+/**
  * One strip: its picture, where it came from, and the note itself.
  *
  * The picture carries its size in PDF points. The band is always the page's full
@@ -392,18 +558,13 @@ function shareOf(part: number, whole: number, unit = "%"): string {
  * the box keeps that height while the browser defers the picture, which is what
  * makes a jump into a folder land on the right card instead of somewhere above it.
  */
-function stripCard(
-  strip: Note,
-  notes: ReadonlyMap<number, Note>,
-  thumbnails: ReadonlyMap<number, string> | undefined,
-): string {
+function stripCard(strip: Note, index: ExportIndex): string {
   const note = strip.remark.trim();
-  const figure = stripFigure(strip, thumbnails, `Page ${strip.page_number} of the PDF, the saved strip`);
+  const figure = stripFigure(strip, index.thumbnails, `Page ${strip.page_number} of the PDF, the saved strip`);
 
   const body = note
     ? `<div class="note markdown-body">${renderNoteMarkdown(strip.remark, {
-        notes,
-        thumbnails,
+        ...index,
         chain: [strip.id],
       })}</div>`
     : `<p class="note is-empty">${escapeHtml(strip.text_excerpt || "No note on this strip yet.")}</p>`;
@@ -418,6 +579,113 @@ function stripCard(
   );
 }
 
+/* ── One note, on its own, as a picture ───────────────────────────────────── */
+
+/**
+ * How wide a note's card is when it is copied as a picture, in CSS pixels.
+ *
+ * The export's reading column, less its margins: a card in the file is 716 px
+ * wide, and a picture of one note should be the same card rather than a second
+ * design that has to be kept in step with it. The copy is rendered at twice this
+ * width in device pixels (see `noteCardPng.ts`), so the picture stays sharp when
+ * it is pasted into a document and printed.
+ */
+export const NOTE_CARD_WIDTH = 716;
+
+/**
+ * The page's own padding around the card in that picture. It is what gives the
+ * card a white margin to sit on and the caption above it a line of its own.
+ */
+const NOTE_CARD_PADDING = 16;
+
+export type NoteCardInput = {
+  /** The strip being copied: its page, its band and its note. */
+  strip: Note;
+  /** The document it belongs to, printed above the card as its provenance. */
+  documentName: string;
+  /**
+   * The strip's band as a PNG data URL, when it could be painted.
+   *
+   * A document that has moved has no page to render, and the note is still
+   * worth copying: the card is then its text, exactly as the export draws a
+   * strip whose picture it could not paint.
+   */
+  picture?: string | null;
+  /**
+   * Every strip of the document, so a `[note:<id>]` inside this note is drawn as
+   * the note it names. Only this strip's picture is passed on: the cards a note
+   * refers to are drawn from their text, which costs no page render.
+   */
+  notes?: readonly Note[];
+  /** The document's pins, so an `[annotation:<id>]` is drawn as the pin it names. */
+  annotations?: readonly Annotation[];
+};
+
+export type NoteCard = {
+  /** The card's markup: a caption, then one strip. */
+  html: string;
+  /**
+   * Everything it needs to look like the export's card.
+   *
+   * It travels *with* the markup into the picture — the SVG that the card is
+   * rasterized through carries this sheet, because a picture cannot reach a
+   * stylesheet: the app's own CSS is not in it, and a document made of one image
+   * has no `body` for the export's page rules to apply to.
+   */
+  styles: string;
+  /**
+   * Whether the note has math in it.
+   *
+   * KaTeX's rules are not in this sheet — they are the app's, and the card is
+   * staged where that sheet does not reach (`noteCardKatex.ts`). This is how the
+   * painter knows to carry them.
+   */
+  needsKatex: boolean;
+};
+
+/**
+ * One note's card, as a picture is made of it.
+ *
+ * The reason this lives here rather than beside the shell call that paints it:
+ * the card **is** the exported sheet's card (`stripCard`). A copy that read
+ * differently from the file the Export button writes would be two designs for one
+ * thing, and the difference would only be found by pasting both.
+ *
+ * What the picture adds is the line over the card: a note pasted into a document
+ * of its own no longer has a notes column above it saying which PDF, and which
+ * page, it came from. The card's own meta line keeps the app's wording — "Page 8 ·
+ * Saved Thursday" — so the two are read as one card rather than as a card and a
+ * file name that happened to land above it.
+ */
+export function buildNoteCard(input: NoteCardInput): NoteCard {
+  const notes = input.notes ?? [];
+  const index: ExportIndex = {
+    notes: new Map(notes.map((note) => [note.id, note])),
+    thumbnails:
+      input.picture != null ? new Map([[input.strip.id, input.picture]]) : undefined,
+    annotations: annotationsForExport(input.annotations, notes),
+  };
+
+  // A document's name is a file name: `&` and `<` in one are the reader's own
+  // words, not markup.
+  const caption =
+    `<p class="shot-caption">` +
+    `<span class="shot-doc">${escapeHtml(input.documentName)}</span>` +
+    `<span class="dot">·</span>` +
+    `<span class="shot-page">Page ${input.strip.page_number}</span>` +
+    `</p>`;
+
+  const html = `<div class="shot">${caption}${stripCard(input.strip, index)}</div>`;
+  return {
+    html,
+    styles: `${EXPORT_CSS}${NOTE_CARD_CSS}`,
+    // Math is the one thing in a card that is not drawn by this sheet: KaTeX ships
+    // the markup and the app ships the rules, so a card with a formula has to carry
+    // them itself.
+    needsKatex: html.includes('class="katex'),
+  };
+}
+
 /**
  * One folder, folded.
  *
@@ -429,12 +697,8 @@ function stripCard(
  * The count follows the name the way the notes column sets it, because the row is
  * read left to right: chevron, folder, name, how much is in it.
  */
-function folderSection(
-  group: Group,
-  notes: ReadonlyMap<number, Note>,
-  thumbnails: ReadonlyMap<number, string> | undefined,
-): string {
-  const cards = group.strips.map((strip) => stripCard(strip, notes, thumbnails)).join("\n");
+function folderSection(group: Group, index: ExportIndex): string {
+  const cards = group.strips.map((strip) => stripCard(strip, index)).join("\n");
   return (
     `<details class="group" id="${group.id}">` +
     `<summary class="group-head">` +
@@ -500,7 +764,7 @@ function contentsList(groups: Group[]): string {
  * things visible anyway.
  */
 export function buildNotesHtml(input: NotesHtmlInput): string {
-  const { documentName, filePath, folders, unfiled, generatedAt, thumbnails } = input;
+  const { documentName, filePath, folders, unfiled, generatedAt, thumbnails, annotations } = input;
   const groups = buildGroups(folders, unfiled);
   const notes = new Map<number, Note>();
   for (const folder of folders) for (const note of folder.notes) notes.set(note.id, note);
@@ -509,7 +773,14 @@ export function buildNotesHtml(input: NotesHtmlInput): string {
   const withNotes = strips.filter((strip) => strip.remark.trim().length > 0).length;
   const showContents = groups.length >= 2 || strips.length >= 8;
 
-  const sections = groups.map((group) => folderSection(group, notes, thumbnails)).join("\n");
+  const index: ExportIndex = {
+    notes,
+    thumbnails,
+    // Every strip's pins are read, folded ones included: a `[annotation:<id>]` in an
+    // open note may name a pin on a page whose own card the file is not listing.
+    annotations: annotationsForExport(annotations, [...notes.values()]),
+  };
+  const sections = groups.map((group) => folderSection(group, index)).join("\n");
 
   // Math is the only reason to fetch anything: KaTeX ships its own HTML but the
   // spacing, sizes and glyphs live in that stylesheet.
@@ -570,12 +841,23 @@ ${EXPORT_SCRIPT}
 /* ── The stylesheet ───────────────────────────────────────────────────────── */
 
 /**
- * Light, printable, and self-contained: a saved note file is read in a browser
- * that knows nothing about this app, and often on paper. The palette is the
- * familiar GitHub one so a code block, a quote and a table all read the way the
- * reader already expects.
+ * The notes' palette, written once and rooted where it is read.
+ *
+ * The export is a page, so its colours are the document's: `:root`. A card copied
+ * as a picture colours *itself* — it is staged in a shadow root, where `:root`
+ * matches nothing, and a sheet that named the document root would leave every
+ * `var(--note-ink)` in the card undefined. That is not a subtle difference: the
+ * first picture of a card came out in the browser's own greys, on white, with
+ * no green note under the page. One template, used twice, is what keeps the two
+ * palettes the same.
  */
-const EXPORT_CSS = `    :root {
+const notePalette = (root: string) => `    ${root} {
+      /* The reading sheet's own chrome: paper, hairlines, and the links in the
+         contents rail. It is not the app's dark window — this file is meant to be
+         read and printed on white — and it is deliberately the only palette here
+         that the app does not own. Everything the app *is* — the note, the sheets
+         it lays references on, the pins and their writing — is carried below and
+         matches App.css value for value. */
       --ink: #1f2328;
       --ink-soft: #59636e;
       --ink-faint: #818b98;
@@ -596,8 +878,37 @@ const EXPORT_CSS = `    :root {
          over its picture is the same blue in the file as in the app. */
       --annotation-ink: #2f6fed;
       --annotation-ink-muted: rgba(47, 111, 237, 0.72);
-    }
-    * { box-sizing: border-box; }
+      /* The washes a note is drawn with, copied from App.css: the sheet a nested
+         note or an '[annotation:<id>]' reference is laid on ('--note-ref-surface'
+         and '--note-ref-line' there), and the warning a reference that cannot be
+         answered is written in. The app is the palette; this file carries its own
+         copy only because it opens outside the app. */
+      --note-ref-surface: rgba(0, 0, 0, 0.055);
+      --note-ref-line: rgba(0, 0, 0, 0.16);
+      --note-ref-warning: #9b3b32;
+      /* A link, a code span, a fence and a table rule inside a note: ink at a low
+         alpha on the card's pale green, never a second colour (the card markdown
+         rules in App.css). */
+      --note-link-underline: rgba(0, 0, 0, 0.35);
+      --note-code: rgba(0, 0, 0, 0.08);
+      --note-pre: rgba(0, 0, 0, 0.07);
+      --note-quote-rule: rgba(0, 0, 0, 0.24);
+      --note-grid: rgba(0, 0, 0, 0.18);
+    }`;
+
+/**
+ * The reading sheet: light, printable, and self-contained, because a saved note
+ * file is read in a browser that knows nothing about this app and often on paper.
+ *
+ * Its colours are the app's, not a palette of its own: a note is the same pale
+ * green with the same dark ink, a nested note and an '[annotation:<id>]' reference
+ * are the same faint sheet of the card, and a code span, a quote and a table rule
+ * are the card's own inks (see `--note*` below, copied by hand from App.css —
+ * this file opens outside the app and cannot read its variables). The document
+ * around the notes is the one thing left light: it is paper, not the app's dark
+ * chrome, and it is what the file is printed on.
+ */
+const EXPORT_CSS = `${notePalette(":root")}    * { box-sizing: border-box; }
     html { -webkit-text-size-adjust: 100%; }
     body {
       margin: 0;
@@ -860,10 +1171,19 @@ const EXPORT_CSS = `    :root {
       padding: 0;
       border-bottom: 1px solid var(--line-soft);
     }
-    .strip-picture img {
+    /* The band is the page itself: it runs to the card's edges and has no frame
+       of its own. The selector outranks '.markdown-body img', because a nested
+       note's band sits inside the parent note's markdown body — without that, the
+       markdown picture's radius and shadow would draw a framed snapshot inside the
+       nested card while a normal card shows the same band edge to edge. */
+    .strip-picture > img,
+    .markdown-body .strip-picture > img {
       display: block;
       width: 100%;
+      max-width: none;
       height: auto;
+      border-radius: 0;
+      box-shadow: none;
       background: #fff;
     }
     /* A pin's writing, over the page it stands on — and never cut off by it.
@@ -923,9 +1243,10 @@ const EXPORT_CSS = `    :root {
        that decides how far the figure grows under the picture. */
     .strip-writing.markdown-body > :first-child { margin-top: 0; }
     .strip-writing.markdown-body > :last-child { margin-bottom: 0; }
-    /* A writing's one quieter ink — a quote's — is the pin's blue taken back, not the
-       page's grey: inside a pinpointed writing there is no second palette. */
-    .strip-writing.markdown-body blockquote { color: var(--annotation-ink-muted); }
+    /* A writing's one quieter ink — a quote's, an 'h6''s — is the pin's blue taken
+       back, not the card's muted green: the words are the mark. The washes under
+       it stay the card's own, because they are ink on white paper either way. */
+    .strip-writing.markdown-body { --markdown-muted: var(--annotation-ink-muted); }
     /* The picture stays page-white. Everything under it is the note, and it sits
        on the same paper-green the strip list paints its cards with. The green
        runs to the card's edges: a chip inside the white padding would read as a
@@ -962,24 +1283,125 @@ const EXPORT_CSS = `    :root {
     .nested-note {
       width: 100%;
       margin: 0.75em 0;
-      border: 1px solid rgba(22, 36, 29, 0.16);
+      border: 1px solid var(--note-ref-line);
       border-radius: 6px;
       overflow: hidden;
-      background: rgba(255, 255, 255, 0.45);
+      background: var(--note-ref-surface);
     }
-    .nested-note .strip-picture { border-bottom: 1px solid rgba(22, 36, 29, 0.12); }
+    /* The sheet is darker than the card, so the band's seam is the sheet's line
+       rather than a second, greener hairline. */
+    .nested-note .strip-picture { border-bottom: 1px solid var(--note-ref-line); }
     .nested-note-body { padding: 8px 10px 0; }
+    /* A nested note's links carry the sheet's hairline rather than the card's
+       heavier one, the way the app draws them ('.note-ref-markdown a'). */
+    .nested-note-body a { text-decoration-color: var(--note-ref-line); }
     .nested-note > .note.is-empty { margin: 8px 10px; }
-    .nested-meta {
+    /* The card's own captions, at the card's spacing. A nested note is drawn inside
+       the parent note's markdown body, so '.markdown-body p' would otherwise take
+       the nested meta and the missing-note line to a note paragraph's rhythm. */
+    .nested-meta,
+    .markdown-body .nested-meta {
       margin: 0.35em 0 0;
       padding: 0 10px 8px;
       color: var(--note-ink-muted);
       font-size: 12px;
     }
-    .nested-missing {
+    .nested-missing,
+    .markdown-body .nested-missing {
       margin: 0.4em 0;
       color: var(--note-ink-muted);
       font-size: 13px;
+    }
+
+    /* ── A pin a note points at ───────────────────────────────────────── */
+    /* An '[annotation:<id>]' reference is answered where the reader wrote it, in
+       the two shapes the notes column draws: a pill riding a sentence, a small card
+       when the reference has a line to itself. The card is a nested note's sibling
+       — the same edge, the same calm surface — but it carries the pin's own writing
+       rather than a strip's picture, because that is what the reference is about. */
+    .ann-ref-chip,
+    .ann-ref-line.is-inline {
+      display: inline-block;
+      max-width: 100%;
+      margin: 0 2px;
+      padding: 1px 9px 1px 7px;
+      overflow: hidden;
+      border: 1px solid var(--note-ref-line);
+      border-radius: 999px;
+      background: var(--note-ref-surface);
+      font-size: 0.86em;
+      line-height: 1.55;
+      text-align: left;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    /* The pieces are words in the pill, so they are spaced like words rather than
+       laid out by a flex gap. */
+    .ann-ref-chip > * + * { margin-left: 5px; }
+    .ann-ref-icon { color: var(--annotation-ink); }
+    /* An icon is not a letter: it hangs a little below the baseline to sit centred
+       on the lowercase letters beside it. */
+    .ann-ref-chip .ann-ref-icon { vertical-align: -0.1em; }
+    .ann-ref-label {
+      color: var(--annotation-ink);
+      font-weight: 600;
+    }
+    .ann-ref-page,
+    .ann-ref-meta {
+      color: var(--note-ink-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    /* The card: the name and the page first, then the writing the pin holds — what
+       a reader following a reference from prose wants to read before the page moves. */
+    .ann-ref {
+      margin: 0.6em 0;
+      padding: 8px 11px 9px;
+      overflow: hidden;
+      border: 1px solid var(--note-ref-line);
+      border-radius: 8px;
+      background: var(--note-ref-surface);
+      font-size: 0.94em;
+      text-align: left;
+      overflow-wrap: break-word;
+    }
+    .ann-ref-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.8em;
+    }
+    .ann-ref-head .ann-ref-icon {
+      flex: 0 0 auto;
+      width: 13px;
+      height: 13px;
+    }
+    .ann-ref-head .ann-ref-meta {
+      margin-left: auto;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    /* The writing is markdown — a sentence, a formula, a list, a picture — so it
+       keeps the markdown scale, at the card's size. */
+    .ann-ref-body {
+      margin-top: 5px;
+      font-size: 0.95em;
+      line-height: 1.55;
+    }
+    .ann-ref-body :is(p, ul, ol, blockquote, pre, table) { margin: 0.35em 0; }
+    .ann-ref-body .katex { font-size: 1em; }
+    .ann-ref-body .katex-display { margin: 0.35em 0; overflow-x: auto; }
+    /* A reference the file cannot answer keeps the shape of the one that can: the
+       same pill, dashed, so it reads as the same thing with less to say rather
+       than as a break in the note. */
+    .ann-ref-line { color: var(--note-ref-warning); }
+    .ann-ref-line.is-inline { border-style: dashed; }
+    .ann-ref-line.is-block {
+      margin: 0.5em 0;
+      padding: 6px 10px;
+      border: 1px dashed var(--note-ref-line);
+      border-radius: 7px;
+      font-size: 0.92em;
     }
 
     /* ── Markdown ─────────────────────────────────────────────────────── */
@@ -991,10 +1413,22 @@ const EXPORT_CSS = `    :root {
       line-height: 1.35;
       font-weight: 600;
     }
-    .markdown-body h1 { font-size: 1.3em; padding-bottom: 0.2em; border-bottom: 1px solid var(--line-soft); }
+    .markdown-body h1 { font-size: 1.3em; }
     .markdown-body h2 { font-size: 1.15em; }
     .markdown-body h3 { font-size: 1.05em; }
     .markdown-body h4, .markdown-body h5, .markdown-body h6 { font-size: 1em; }
+    /* The one quieter ink a note has — an 'h6', a quote — is the card's own muted
+       green. A pin's writing over the page re-inks that one variable blue instead
+       ('--markdown-muted', set by '.strip-writing' below): there it is the mark's
+       words, not a note's. */
+    .markdown-body h6 { color: var(--markdown-muted, var(--note-ink-muted)); }
+    /* A link in a note is ink with a line under it, the way the app draws one on a
+       card: the file's own accent belongs to its chrome, not to the note. */
+    .markdown-body a {
+      color: inherit;
+      text-decoration: underline;
+      text-decoration-color: var(--note-link-underline);
+    }
     .markdown-body p { margin: 0.55em 0; }
     .markdown-body ul, .markdown-body ol { margin: 0.55em 0; padding-left: 1.6em; }
     .markdown-body li { margin: 0.18em 0; }
@@ -1006,15 +1440,14 @@ const EXPORT_CSS = `    :root {
       height: 14px;
       margin: 0 0.45em 0 -1.15em;
       vertical-align: -0.12em;
-      accent-color: #2563eb;
     }
     .markdown-body blockquote {
       margin: 0.6em 0;
       padding: 0.1em 0 0.1em 1em;
-      border-left: 3px solid var(--line);
-      color: var(--ink-soft);
+      border-left: 3px solid var(--note-quote-rule);
+      color: var(--markdown-muted, var(--note-ink-muted));
     }
-    .markdown-body hr { height: 1px; margin: 1.3em 0; border: 0; background: var(--line); }
+    .markdown-body hr { height: 1px; margin: 1.3em 0; border: 0; background: var(--note-ref-line); }
     .markdown-body img {
       max-width: 100%;
       height: auto;
@@ -1023,9 +1456,8 @@ const EXPORT_CSS = `    :root {
     }
     .markdown-body code {
       padding: 0.15em 0.35em;
-      border: 1px solid var(--line-soft);
-      border-radius: 5px;
-      background: var(--bg-soft);
+      border-radius: 4px;
+      background: var(--note-code);
       font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
       font-size: 0.88em;
       overflow-wrap: anywhere;
@@ -1034,9 +1466,8 @@ const EXPORT_CSS = `    :root {
       margin: 0.7em 0;
       padding: 13px 14px;
       overflow-x: auto;
-      border: 1px solid var(--line-soft);
-      border-radius: 8px;
-      background: var(--bg-soft);
+      border-radius: 6px;
+      background: var(--note-pre);
       line-height: 1.5;
     }
     .markdown-body pre code {
@@ -1046,14 +1477,6 @@ const EXPORT_CSS = `    :root {
       font-size: 0.86em;
       overflow-wrap: normal;
     }
-    /* Code on the green paper darkens it a step, the way a card's code does,
-       instead of cutting a white rectangle out of the note. These follow the
-       rules above so they win: a note is the only place markdown is rendered. */
-    .note code, .note pre {
-      background: rgba(22, 36, 29, 0.08);
-      border-color: rgba(22, 36, 29, 0.12);
-    }
-    .note pre code { background: transparent; border: 0; }
     .markdown-body table {
       width: 100%;
       margin: 0.7em 0;
@@ -1062,10 +1485,10 @@ const EXPORT_CSS = `    :root {
     }
     .markdown-body th, .markdown-body td {
       padding: 6px 10px;
-      border: 1px solid var(--line);
+      border: 1px solid var(--note-grid);
       text-align: left;
     }
-    .markdown-body th { background: var(--bg-soft); font-weight: 600; }
+    .markdown-body th { font-weight: 600; }
     .markdown-body details { margin: 0.6em 0; }
     .markdown-body summary { cursor: pointer; }
 
@@ -1166,6 +1589,49 @@ const EXPORT_CSS = `    :root {
       }
       .notes { padding: 24px 18px 64px; }
     }`;
+
+/* ── The card a note is copied as ─────────────────────────────────────────── */
+
+/**
+ * The little the card needs beyond the export's own sheet.
+ *
+ * The export's CSS is written for a page: it colours `:root`, sizes `body` and
+ * gives the reading column its margins. A picture of one card has none of those —
+ * it is a `<div class="shot">` on white — so this says what the page would have
+ * said around it, and nothing about the card itself. The card is the file's
+ * `.strip`, unchanged, which is the point of copying it from here.
+ *
+ * The white appears twice: under the card, and behind a note's own paragraphs.
+ * A pasted picture of a page is read on whatever the reader's document is, and
+ * the card has to be a card on it rather than a green shape that stops where the
+ * note does.
+ */
+const NOTE_CARD_CSS = `${notePalette(".shot")}
+    .shot {
+      box-sizing: border-box;
+      width: 100%;
+      padding: ${NOTE_CARD_PADDING}px;
+      background: #ffffff;
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      font-size: 16px;
+      line-height: 1.65;
+    }
+    /* Where the card came from. The card's own meta line stays the app's ("Page 8 ·
+       Saved Thursday"), so this is the file it was written in and no more. */
+    .shot-caption {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 6px;
+      margin: 0 0 9px;
+      color: var(--ink-soft);
+      font-size: 12px;
+      overflow-wrap: anywhere;
+    }
+    .shot-page { color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+    /* The one card in the picture, and no page margins of its own. */
+    .shot .strip { margin: 0; }`;
 
 /* ── The script ───────────────────────────────────────────────────────────── */
 

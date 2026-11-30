@@ -710,8 +710,12 @@ export function publishViewerDocument(filePath: string | null): void {
  *
  * `selfMayAnswer` is what lets the clicked window answer: a passage whose document is
  * the one in front of the reader is shown there, instead of in a subwindow that
- * happens to have the same file. Every passage click passes it — a note preview, a
- * nested note, a pin's reference — so all three are answered by the same rule.
+ * happens to have the same file. A list read *beside* a page passes it — a card in
+ * the column of the open PDF, a nested note inside one — so all of those are
+ * answered by the same rule. A host that is not reading beside the page leaves it
+ * off: the Dashboard tab, which is a place to browse the library rather than the
+ * document on screen, always has a passage shown away from itself (see
+ * `showPassageInViewer`).
  *
  * A failure reads as "open one": that is the safe answer, and it is what this app
  * did before there was a registry at all.
@@ -874,14 +878,27 @@ export function samePassageDocument(
  * inside another note, and an `[annotation:<id>]` reference nested in a note or in a
  * pin all come through here, and they all follow one rule, the document's:
  *
- * - **The document on screen here** — the passage is shown in this window. A card in
- *   the column of the PDF being read does that, a nested note or pin that points into
- *   the same document does too, and the Dashboard listing the document the reader
- *   already has open needs no second window on it either.
+ * - **The document on screen here** — the passage is shown in this window, which is
+ *   the answer a list read *beside* the page wants: a card in the column of the PDF
+ *   being read does that, and so does a nested note or pin that points into the same
+ *   document. It is only an answer where the host says so (`selfMayAnswer`).
  * - **A document a subwindow has** — that window is told to stand on the passage and
  *   brought forward. Subwindows are one per document, so following several passages
  *   into one PDF stays in one window instead of gathering a window per click.
  * - **A document nobody has** — one window is opened on the passage.
+ *
+ * `selfMayAnswer: false` is the Dashboard tab's answer, and it is the same for a
+ * note, for a nested note inside one and for the pin a chip in one names: browsing
+ * the library is not reading the document in the window, so a click there is shown
+ * *beside* the tab rather than taking the tab away to the PDF view. The document in
+ * front of the reader is not an answer then — not even for a passage of it, which
+ * would otherwise pull the reader out of the Dashboard and look exactly like the
+ * gestures disagreeing.
+ *
+ * A **subwindow** is the one exception, and it is not really one: a subwindow that
+ * has the document *is* that document's window, so a click made inside its Dashboard
+ * is answered by raising it and standing on the passage. Excluding it would open a
+ * second window on the same PDF, and a PDF is never given two.
  *
  * The read and the creation are two moments, so the registry is asked again right
  * before opening: a click that lands while a window is being created for the same
@@ -893,13 +910,28 @@ export async function showPassageInViewer(request: {
   /** What the window that made the request is showing. */
   self: { filePath: string | null; id: number | null };
   target: PassageTarget;
+  /**
+   * Whether the window the click came from may show the passage itself.
+   *
+   * Default true, the list-beside-the-page answer. The Dashboard passes false so a
+   * click there opens a window of its own whatever document the click names — with
+   * the subwindow exception described above, so a PDF never ends up with two.
+   */
+  selfMayAnswer?: boolean;
 }): Promise<PassageOutcome> {
   if (!isTauri()) return "failed";
   const { document, target } = request;
+  // Whether this window may answer its own click: the host's say-so, or being one of
+  // the document's subwindows. A subwindow is one per document, so a click made
+  // inside one raises that window and stands on the passage instead of opening a
+  // second on the same file.
+  const selfAnswers = request.selfMayAnswer !== false || isViewerSubwindowLabel(currentLabel());
   // The document in front of the reader is the answer, before any window is asked:
   // this is the ordinary case for a column of the open PDF, and the one the registry
-  // could only guess at (a path can differ from the one the window opened).
-  if (samePassageDocument(document, request.self)) return "here";
+  // could only guess at (a path can differ from the one the window opened). A host
+  // that must not answer its own click skips it and asks the registry for another
+  // window — or for one to be opened.
+  if (selfAnswers && samePassageDocument(document, request.self)) return "here";
 
   const showNote: ShowNoteRequest | null =
     target.kind === "note" ? { filePath: document.filePath, strip: target.strip } : null;
@@ -912,13 +944,17 @@ export async function showPassageInViewer(request: {
       ? showNoteInViewerWindow(label, showNote)
       : showAnnotationInViewerWindow(label, showAnnotation!);
 
-  const placement = await referencePlacementFor(document.filePath, request.self.filePath);
+  const placement = await referencePlacementFor(document.filePath, request.self.filePath, {
+    selfMayAnswer: selfAnswers,
+  });
   if (placement.kind === "window" && (await send(placement.label))) return "shown";
 
   // The window the registry named can have closed between the read and the message,
   // and another click can have opened one for this document meanwhile. One more look
   // settles both, and either way no document ends up with two subwindows.
-  const again = await referencePlacementFor(document.filePath, request.self.filePath);
+  const again = await referencePlacementFor(document.filePath, request.self.filePath, {
+    selfMayAnswer: selfAnswers,
+  });
   if (again.kind === "window" && (await send(again.label))) return "shown";
 
   try {

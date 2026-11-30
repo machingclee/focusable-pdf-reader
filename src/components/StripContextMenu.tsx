@@ -10,6 +10,12 @@
  * strip drawn inside the note. It sits first in the menu because it is the one
  * item here that does not change anything.
  *
+ * "Copy as PNG" sits immediately under it, and is its other half: the same note,
+ * leaving the app as a picture instead of as a reference. Both are copies, so they
+ * are read as one pair — one for pasting into a note, one for pasting anywhere
+ * else — and the pair is above the separator that parts the items which change
+ * the note from the items which do not.
+ *
  * "Move to folder" is a list rather than a submenu: a document has few folders,
  * and a fly-out would need its own hover timing, positioning and dismissal on top
  * of everything the shell already does. The check marks the group the strip is in
@@ -29,6 +35,8 @@ export type StripContextMenuProps = {
   onMove: (folderId: number | null) => void;
   /** Put this strip's `[note:<id>]` reference on the clipboard. */
   onCopyReference: () => void;
+  /** Put this strip's card on the clipboard as a PNG. */
+  onCopyImage: () => void;
   onEditMarkdown: () => void;
   onDelete: () => void;
   onClose: () => void;
@@ -41,6 +49,7 @@ export function StripContextMenu({
   folders,
   onMove,
   onCopyReference,
+  onCopyImage,
   onEditMarkdown,
   onDelete,
   onClose,
@@ -49,6 +58,9 @@ export function StripContextMenu({
     <ContextMenu x={x} y={y} label="Strip actions" onClose={onClose}>
       <button type="button" className="strip-menu-item" role="menuitem" onClick={onCopyReference}>
         Copy as reference
+      </button>
+      <button type="button" className="strip-menu-item" role="menuitem" onClick={onCopyImage}>
+        Copy as PNG
       </button>
       <ContextMenuSeparator />
       <button type="button" className="strip-menu-item" role="menuitem" onClick={onEditMarkdown}>
