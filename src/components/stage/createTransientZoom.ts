@@ -170,9 +170,10 @@ export function createTransientZoom({
       glide: null,
       committing: false,
     };
-    // A hint for the compositor, kept for exactly as long as the gesture lasts: the
-    // element is a transform layer either way, and the hint stops being true the
-    // moment the scale comes off.
+    // A hint for the compositor, kept for exactly as long as the gesture lasts. Unlike
+    // the resting column — which is deliberately *not* a layer (see `.pages` in the
+    // stylesheet) — a gesture is a continuous scale of the whole document, and the hint
+    // is what keeps the frames off the main thread until the commit lands.
     element.style.willChange = "transform";
     write(element, live.frame, focus, 1);
     return true;

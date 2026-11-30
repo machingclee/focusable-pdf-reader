@@ -6,6 +6,7 @@ import DetachedNotesApp from "./DetachedNotesApp";
 import { TauriClickToComponent } from "./components/TauriClickToComponent";
 import { store } from "./store/store";
 import { seedViewerStore } from "./bootstrapViewer";
+import { startDevProbe } from "./devProbe";
 import { PLATFORM } from "./platform";
 import { isNotesWindow } from "./windowBridge";
 // Utilities only, and no preflight — see the file. Imported here rather than from
@@ -33,6 +34,11 @@ document.documentElement.dataset.os = PLATFORM;
 // the first render: nothing downstream has to distinguish "not yet loaded" from
 // "the reader's choice".
 seedViewerStore(store);
+
+// The scroll-tearing investigation's thermometer: what the page column is holding, and
+// how badly the frames are missing. A no-op unless the `probe` switch is set — see
+// `src/devProbe.ts`, and `src/perfFlags.ts` for the rest of them.
+startDevProbe();
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>

@@ -47,6 +47,18 @@ const PDF_SCROLL_RECORD_MS = 300;
 /** How long the correction's own events take to pass. */
 const RECORD_RELEASE_MS = 80;
 
+/**
+ * How far either side of the last answer the reading line is looked for.
+ *
+ * Reading a box is a forced layout, and this scroller holds a shell for every page of the
+ * document — a text layer landing on one page is a layout of everything below it, so the
+ * pass that answers "which page is being read" was paying for a whole document read on
+ * the frame a page arrived. The reading line never moves more than a page in a frame, so
+ * a band around the last answer is what is measured, and the whole document is read only
+ * when that band does not hold the line — which is what a jump looks like.
+ */
+const READ_SCAN_PAGES = 6;
+
 /** The top of the page area at which a page is "the one being read". */
 const READING_LINE_MAX_PX = 120;
 /** How close a jump has to land before its page counts as arrived. */
@@ -133,6 +145,8 @@ export function useScrollerPlace({
     if (!scroller || !pdf) return;
 
     let frame = 0;
+    /** The last page answered, which is the centre of the band that is measured. */
+    let lastPage = 1;
     const updateCurrentPage = () => {
       const pages = Array.from(scroller.querySelectorAll<HTMLElement>("[data-page]"));
       if (pages.length === 0) return;
@@ -149,27 +163,45 @@ export function useScrollerPlace({
 
       const scrollerRect = scroller.getBoundingClientRect();
       const anchor = scrollerRect.top + Math.min(READING_LINE_MAX_PX, scroller.clientHeight * 0.22);
-      let best = Number(pages[0]?.dataset.page) || 1;
-      let bestDelta = Infinity;
-      for (const node of pages) {
-        const rect = node.getBoundingClientRect();
-        // Two Pages: a facing page scrolled off to the side is not the one on
-        // screen. The leftmost page still in the window wins, then the spread's
-        // first page is what the counter and the thumbnails name.
-        if (layout === "two") {
-          const onScreen = rect.right > scrollerRect.left + 8 && rect.left < scrollerRect.right - 8;
-          if (!onScreen) continue;
+
+      /** The page whose box holds the reading line, or the nearest one, over `nodes`. */
+      const scan = (nodes: HTMLElement[]) => {
+        let page = 0;
+        let distance = Infinity;
+        for (const node of nodes) {
+          const rect = node.getBoundingClientRect();
+          // Two Pages: a facing page scrolled off to the side is not the one on
+          // screen. The leftmost page still in the window wins, then the spread's
+          // first page is what the counter and the thumbnails name.
+          if (layout === "two") {
+            const onScreen = rect.right > scrollerRect.left + 8 && rect.left < scrollerRect.right - 8;
+            if (!onScreen) continue;
+          }
+          if (rect.top <= anchor && rect.bottom > anchor) {
+            return { page: Number(node.dataset.page), distance: 0, holds: true };
+          }
+          const away = Math.abs(rect.top - anchor);
+          if (away < distance) {
+            distance = away;
+            page = Number(node.dataset.page);
+          }
         }
-        const delta = Math.abs(rect.top - anchor);
-        if (rect.top <= anchor && rect.bottom > anchor) {
-          best = Number(node.dataset.page);
-          break;
-        }
-        if (delta < bestDelta) {
-          best = Number(node.dataset.page);
-          bestDelta = delta;
-        }
+        return { page, distance, holds: false };
+      };
+
+      const band = pages.filter(
+        (node) => Math.abs(Number(node.dataset.page) - lastPage) <= READ_SCAN_PAGES,
+      );
+      let found = scan(band.length > 0 ? band : pages);
+      /* The band answers for a reader who is roughly where they were. A jump puts the
+         reading line outside it, and then one read of the whole document re-finds it —
+         and wins if it is a better answer, which is measured by the distance it found. */
+      if (!found.holds && band.length > 0 && band.length < pages.length) {
+        const wide = scan(pages);
+        if (wide.holds || wide.distance < found.distance) found = wide;
       }
+      lastPage = found.page || lastPage;
+      let best = found.page || Number(pages[0]?.dataset.page) || 1;
       if (layout === "two") best = spreadStart(best, layout);
       onPageShown(best);
     };

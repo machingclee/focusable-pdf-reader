@@ -43,6 +43,7 @@ import {
   annotationAtPoint,
   type PageAnnotation,
 } from "../../annotation";
+import { distanceFromReader } from "../../renderScheduler";
 import { PdfPagePen } from "../highlight/PdfPagePen";
 import { PdfPageAnnotationCatch } from "../annotation/PdfPageAnnotationCatch";
 import { PageAnnotationView, type AnnotationContentTools, type AnnotationEditTools } from "../annotation/PageAnnotation";
@@ -51,16 +52,32 @@ import { PageAnnotationView, type AnnotationContentTools, type AnnotationEditToo
 export const NO_ANNOTATIONS: readonly PageAnnotation[] = [];
 
 /**
- * How far outside the scroller a page is painted before it is needed.
+ * The floor under the column's lookahead: a page this close to the window is painted
+ * whatever the reading page says.
  *
- * Vertical first: the reader moves down the page column, so this is what a flick
- * has to outrun. The sides only matter for a spread wider than the window.
+ * The lookahead is the plan — four pages either side of the reader, counted in pages
+ * (`pageLookahead`) — but it is read from the page the reader is *on*, and that
+ * answer can lag the scroll: it is written once a page boundary is crossed, and a
+ * jump holds it on the page being left until the scroller lands. This band is what
+ * covers the gap: a page that is on screen, or within a page height of it, paints
+ * itself now. Vertical first, because the reader moves down the page column; the
+ * sides are wider only for a spread wider than the window.
+ *
+ * A page height at 1:1, and shorter than that at a large zoom — which is all right,
+ * because the lookahead's page count still reaches further than any fixed margin
+ * could, and an on-screen page is inside this band at every zoom.
+ *
+ * It is the floor under the *release* as well: a page in this band is on screen, and
+ * no answer about where the reader is supposed to be is allowed to take the page out
+ * from under them.
  */
-const PAGE_PREFETCH = "2400px 800px";
+const PAGE_NEAR_WINDOW = "1200px 800px";
 
 export const PdfPageView = memo(function PdfPageView({
   page,
   renderZoom,
+  lookahead = false,
+  retain = true,
   hits,
   activeHit,
   marks = [],
@@ -81,6 +98,25 @@ export const PdfPageView = memo(function PdfPageView({
 }: {
   page: LoadedPage;
   renderZoom: number;
+  /**
+   * The column's lookahead has this page in it: the reader is a few pages away, and
+   * the bitmap should be ready by the time the window reaches it.
+   *
+   * A request to paint *early*, not the right to paint — a page that has already
+   * painted and is still wanted has nothing to do about being asked again.
+   */
+  lookahead?: boolean;
+  /**
+   * This page is still close enough to the reader to keep what it has painted.
+   *
+   * Past this window the page is given back: the canvas goes to zero (a bitmap is ~5MB
+   * at 100% on retina), the two layers are emptied, and pdf.js's per-page cache is
+   * dropped with them. A long document read to the end would otherwise hold all of that
+   * for every page it ever showed — which is not merely a number: at ~1.2GB the webview
+   * stops being able to paint the tiles a scroll asks for, and the page area tears open
+   * onto the stage under the reader's eyes.
+   */
+  retain?: boolean;
   hits: Array<{ index: number; boxes: SearchBox[] }>;
   activeHit: number;
   /** This page's marks, in PDF points. They belong to the document. */
@@ -148,10 +184,10 @@ export const PdfPageView = memo(function PdfPageView({
    * Not the viewport, which is the default and the wrong one here. An intersection
    * is the target's box clipped by *every* ancestor that clips — and this page's
    * clipping ancestor is the scroller, not the window. A `rootMargin` on the window
-   * of the root therefore cannot reach a page that sits below the scroller's own
-   * bottom edge, so the prefetch that margin was written for did nothing: every
-   * page began painting only once it was already on screen, which is the blank
-   * sheet that filled in as the reader scrolled past it.
+   * as the root therefore cannot reach a page that sits below the scroller's own
+   * bottom edge, so the margin written for it did nothing: every page began painting
+   * only once it was already on screen, which is the blank sheet that filled in as
+   * the reader scrolled past it.
    *
    * With the scroller as the root, the margin is measured against the box the pages
    * actually move in, and it means what it says.
@@ -162,7 +198,46 @@ export const PdfPageView = memo(function PdfPageView({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textLayerRef = useRef<HTMLDivElement>(null);
   const annotationLayerRef = useRef<HTMLDivElement>(null);
+  /**
+   * Whether this page holds a bitmap, a text layer and a link layer right now.
+   *
+   * Two-way, unlike the latch this replaced. It rises when the page is worth painting
+   * — inside the column's lookahead, or close enough to the window to be about to be
+   * seen — and falls only when the page is past the *retaining* window, which is the
+   * one thing that keeps a long document from holding a canvas for every page it has
+   * ever shown.
+   */
   const [shouldRender, setShouldRender] = useState(false);
+  /**
+   * Whether the page is in the band around the window — on screen, or a page height
+   * from it.
+   *
+   * State rather than a ref, because it answers two questions that are both rendered
+   * from: it is the floor under painting, and the thing that keeps a page the reader can
+   * actually see from being released.
+   */
+  const [near, setNear] = useState(false);
+  /** `near` for the render priorities, which are read long after the render that made them. */
+  const nearRef = useRef(near);
+  nearRef.current = near;
+
+  /* Painting: the column's lookahead asks for the bitmap before the scroll needs it,
+     and the band around the window is the floor under that plan. Together they are the
+     whole of the difference between a page that is there when it arrives and one that
+     fills in. */
+  useEffect(() => {
+    if (lookahead || near) setShouldRender(true);
+  }, [lookahead, near]);
+
+  /* Giving back: past the retaining window, and not in the band around the window, the
+     page becomes what it was before it was ever reached. Nothing in the reader's way is
+     released — a page the observer can still see keeps its bitmap whatever the reading
+     page says, which covers the frame a jump spends before it lands (see
+     `PAGE_NEAR_WINDOW`). */
+  useEffect(() => {
+    if (retain || near) return;
+    setShouldRender(false);
+  }, [retain, near]);
 
   useEffect(() => {
     const node = wrapRef.current;
@@ -170,15 +245,15 @@ export const PdfPageView = memo(function PdfPageView({
 
     const observer = new IntersectionObserver(
       ([entry]) => {
-        // Not "hide it again when it leaves": a page that has been painted keeps its
-        // bitmap, and taking it away to save memory on the way back up would put the
-        // blank sheet back for a re-render that has already been paid for.
-        if (entry?.isIntersecting) setShouldRender(true);
+        // Two-way, because the band is now both the paint floor and the release guard: a
+        // page that has left it stops holding the release off, and one that comes back
+        // into it paints again.
+        setNear(entry?.isIntersecting ?? false);
       },
-      // Measured from the scroller's own box, see `viewportRef`. Three page heights
-      // ahead: enough that a fast flick never outruns the paint, and it self-limits
-      // at a large zoom, where 2400px no longer covers a whole page.
-      { root: viewportRef?.current ?? null, rootMargin: PAGE_PREFETCH },
+      // Measured from the scroller's own box, see `viewportRef`. The lookahead is the
+      // plan and this is the floor under it: whatever the reading page says, a page
+      // this close to the window paints now. See `PAGE_NEAR_WINDOW`.
+      { root: viewportRef?.current ?? null, rootMargin: PAGE_NEAR_WINDOW },
     );
     observer.observe(node);
     return () => observer.disconnect();
@@ -188,7 +263,9 @@ export const PdfPageView = memo(function PdfPageView({
     if (!shouldRender) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const task = renderPageToCanvas(page.pdfPage, canvas, renderZoom);
+    const task = renderPageToCanvas(page.pdfPage, canvas, renderZoom, () =>
+      nearRef.current ? -2 : distanceFromReader(page.index),
+    );
     return () => task.cancel();
   }, [page, renderZoom, shouldRender]);
 
@@ -196,7 +273,9 @@ export const PdfPageView = memo(function PdfPageView({
     if (!shouldRender) return;
     const container = textLayerRef.current;
     if (!container) return;
-    const task = renderPageTextLayer(page.pdfPage, container, page.textContent);
+    const task = renderPageTextLayer(page.pdfPage, container, page.textContent, () =>
+      nearRef.current ? -1 : 1_000 + distanceFromReader(page.index),
+    );
     return () => task.cancel();
   }, [page, shouldRender]);
 
@@ -204,9 +283,45 @@ export const PdfPageView = memo(function PdfPageView({
     if (!shouldRender) return;
     const container = annotationLayerRef.current;
     if (!container) return;
-    const task = renderPageAnnotationLayer(page.pdfPage, container, linkActionsRef);
+    const task = renderPageAnnotationLayer(page.pdfPage, container, linkActionsRef, () =>
+      nearRef.current ? -1 : 1_000 + distanceFromReader(page.index),
+    );
     return () => task.cancel();
   }, [page, shouldRender, linkActionsRef]);
+
+  /* The give-back itself, and the reason it is a pass of its own: the three effects
+     above release their tasks when `shouldRender` falls, and this runs after them, so
+     the bitmap is never freed under a render still writing into it.
+
+     A canvas gives its memory back only when it is resized, so the page goes to nothing
+     rather than being cleared — the CSS box is what holds the page's place in the
+     column, and it is the shell that owns it, not the canvas. The two layers are
+     emptied for the same reason: a page that has been released must cost the document
+     nothing at all, and its text layer is thousands of spans.
+
+     The last of it is pdf.js's own cache, and it is the half a page does not own: after
+     a page has been drawn, pdf.js keeps the page's operator list and its decoded images
+     alive (`_intentStates`, `objs`) until `cleanup()` is called, and nothing else ever
+     calls it. That cache is why moving through a long document grew the webview by
+     megabytes a page even after the bitmap was given back. `cleanup()` is safe to call
+     at any time: with a render in flight it only sets a pending flag and cleans up when
+     that render ends, and a page asked for again is re-sent by the worker — a little
+     worker CPU on the way back, and nothing on screen.
+
+     Not `document.cleanup()`: that one throws while any page is rendering, and it would
+     drop the whole document's cache for a reader who is still in it. */
+  useEffect(() => {
+    if (shouldRender) return;
+    const canvas = canvasRef.current;
+    if (canvas && (canvas.width !== 0 || canvas.height !== 0)) {
+      canvas.width = 0;
+      canvas.height = 0;
+      delete canvas.dataset.painted;
+    }
+    textLayerRef.current?.replaceChildren();
+    annotationLayerRef.current?.replaceChildren();
+    page.pdfPage.cleanup();
+  }, [shouldRender, page]);
 
   const highlightMarks = useMemo(() => {
     return marks.flatMap((mark, index) => {
@@ -324,8 +439,19 @@ export const PdfPageView = memo(function PdfPageView({
       {/* One multiply group for every mark on this page, saved or still being
           drawn. The shapes are one yellow, so a crossing stays that yellow, and
           the group multiplies it into the paper. The same list is what the
-          note preview paints. */}
-      <div className="page-highlights" aria-hidden>
+          note preview paints.
+
+          The group is only worn when it has something to blend — a saved mark, or the
+          pen being down (a stroke being drawn is not in `marks` until it is saved, and
+          its draft shows inside this group). A blend mode costs the page its own
+          composition pass on every tile a scroll rasterizes, and a page with no marks
+          would be blending an empty group, which is the same pixels as no group at all. */}
+      <div
+        className={
+          highlightMarks.length > 0 || highlighting ? "page-highlights is-blending" : "page-highlights"
+        }
+        aria-hidden
+      >
         {highlightMarks.map((mark) => (
           <div
             key={mark.key}

@@ -1857,6 +1857,11 @@ export function ViewerWindow() {
     if (!pages) return;
     pages.style.setProperty("--pan-x", `${next.x}px`);
     pages.style.setProperty("--pan-y", `${next.y}px`);
+    /* The offset is on the column *only* while there is one: a transformed element is a
+       composited layer of its own, and this one is the whole document — see `.pages` in
+       the stylesheet for what that costs a scroll. React does not own this attribute, so
+       a re-render of the column leaves it alone, exactly as it leaves `--pan-x` alone. */
+    pages.toggleAttribute("data-panned", next.x !== 0 || next.y !== 0);
   }, []);
 
   /**
