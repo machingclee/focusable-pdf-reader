@@ -89,9 +89,20 @@ export type StripFolderBoardProps = {
   folders: NoteFolderWithNotes[];
   /** Strips that sit in no folder, in their own drag order. */
   unfiled: Note[];
-  /** Groups whose strips are hidden: folder ids, plus null for "No folder". */
   /** The groups the reader has opened; every other group is closed. */
   open: ReadonlySet<number | null>;
+  /**
+   * The groups this list mounted with already open, because it is a list being put
+   * back rather than one being opened (`StripList`).
+   *
+   * A group that mounts is drawn as a reveal, which is right for a press and wrong for
+   * a document switch: coming back to a document would play the closing and the
+   * opening of every folder the reader left open, and the list would grow into its
+   * remembered height while a scroll was being put back under it. These groups are
+   * drawn at once, already open. A folder the reader opens from here on is not in the
+   * set, so it keeps its reveal.
+   */
+  restoredGroups?: ReadonlySet<number | null>;
   /** Open or close one group. */
   onToggleGroup: (id: number | null) => void;
   /** Open a group a strip was just dropped into, so it does not look lost. */
@@ -131,6 +142,9 @@ type UnfiledDrag = { type: "unfiled" };
 
 /** The droppable id of that section; no folder id can collide with it. */
 const UNFILED_DROPPABLE_ID = "folder-droppable-unfiled";
+
+/** A board that is being opened rather than put back: no group is already open. */
+const NO_RESTORED_GROUPS: ReadonlySet<number | null> = new Set();
 
 function readDrag(data: unknown): FolderDrag | StripDrag | UnfiledDrag | null {
   if (!data || typeof data !== "object") return null;
@@ -174,6 +188,7 @@ export function StripFolderBoard({
   folders,
   unfiled,
   open,
+  restoredGroups = NO_RESTORED_GROUPS,
   onToggleGroup,
   onExpandGroup,
   onReorderNoteFolders,
@@ -308,6 +323,7 @@ export function StripFolderBoard({
               folder={folder}
               collapsed={!open.has(folder.id)}
               frozen={filtering}
+              restored={restoredGroups.has(folder.id)}
               renameRequest={renameRequest?.folderId === folder.id ? renameRequest.token : null}
               onToggleCollapsed={() => onToggleGroup(folder.id)}
               onRename={onRenameNoteFolder}
@@ -345,6 +361,7 @@ export function StripFolderBoard({
               strips={unfiled}
               collapsed={!open.has(null)}
               frozen={filtering}
+              restored={restoredGroups.has(null)}
               dragging={activeStrip !== null}
               onToggleCollapsed={() => onToggleGroup(null)}
               renderStrip={renderStrip}
@@ -414,6 +431,7 @@ function UnfiledSection({
   strips,
   collapsed,
   frozen,
+  restored,
   dragging,
   onToggleCollapsed,
   renderStrip,
@@ -422,6 +440,8 @@ function UnfiledSection({
   collapsed: boolean;
   /** The notes filter is on: the group is open and cannot be folded or dropped into. */
   frozen: boolean;
+  /** It came back open with the rest of a put-back list: drawn at once, not revealed. */
+  restored: boolean;
   /** A strip is being dragged, so the empty section is a live drop target. */
   dragging: boolean;
   onToggleCollapsed: () => void;
@@ -457,7 +477,7 @@ function UnfiledSection({
         <FolderTotal count={strips.length} />
       </div>
       {!collapsed && (
-        <FolderBody>
+        <FolderBody reveal={!restored}>
           <SortableContext items={strips.map((strip) => `strip-${strip.id}`)} strategy={verticalListSortingStrategy}>
             <div className="notes-folder-strips">
               {strips.map((strip) => (
@@ -485,6 +505,7 @@ function SortableFolder({
   folder,
   collapsed,
   frozen,
+  restored,
   renameRequest,
   onToggleCollapsed,
   onRename,
@@ -496,6 +517,8 @@ function SortableFolder({
   collapsed: boolean;
   /** The notes filter is on: the row is a heading, not a handle or a fold control. */
   frozen: boolean;
+  /** It came back open with the rest of a put-back list: drawn at once, not revealed. */
+  restored: boolean;
   /** A fresh token when the menu asked to rename this folder; null when it did not. */
   renameRequest: number | null;
   onToggleCollapsed: () => void;
@@ -640,7 +663,7 @@ function SortableFolder({
       {/* The strips are unmounted while closed, which also takes them out of the
           drag order: nothing invisible should be a drop target. Mounting them is
           what the reveal animates. */}
-      {!collapsed && <FolderBody>{children}</FolderBody>}
+      {!collapsed && <FolderBody reveal={!restored}>{children}</FolderBody>}
     </li>
   );
 }
@@ -654,6 +677,12 @@ function SortableFolder({
  * height to transition to, and `height: auto` does not animate. Closing stays instant
  * (the element is simply gone), so nothing invisible is ever left in the drag order.
  *
+ * `reveal={false}` is the one mount that is not an opening: a list being put back under
+ * the reader, whose groups were already open (`restoredGroups`). There the box is its
+ * final height from the first frame, which is the height the scroll restore is measured
+ * against — an animation here would be a list folding shut and open again on every
+ * document switch.
+ *
  * `overflow: hidden` is what makes the intermediate heights clip instead of spill, but
  * it is only needed while the box is growing: at its measured height there is nothing
  * below the fold left to hide, and the clip lands exactly where the cards' shadows reach
@@ -661,7 +690,7 @@ function SortableFolder({
  * (`is-revealed`), and the cards can throw their shadow into the folder's own inset —
  * the space they were always given, and were never using.
  */
-function FolderBody({ children }: { children: ReactNode }) {
+function FolderBody({ children, reveal = true }: { children: ReactNode; reveal?: boolean }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [revealed, setRevealed] = useState(false);
 
@@ -674,6 +703,13 @@ function FolderBody({ children }: { children: ReactNode }) {
     // empty folder — has nothing to grow from. Both are open from the first frame, so
     // both are already un-clipped.
     const showAtOnce = () => setRevealed(true);
+    // A group the list came back with was open before this mount, so there is no
+    // opening to animate — and it must be its full height now, because the list's
+    // scroll is being put back against that height in the same commit.
+    if (!reveal) {
+      showAtOnce();
+      return;
+    }
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
       showAtOnce();
       return;
@@ -698,7 +734,7 @@ function FolderBody({ children }: { children: ReactNode }) {
     // finished opening, and unmounted this wrapper with it.
     animation.finished.then(showAtOnce, () => undefined);
     return () => animation.cancel();
-  }, []);
+  }, [reveal]);
 
   return (
     <div className={`notes-folder-body${revealed ? " is-revealed" : ""}`} ref={ref}>

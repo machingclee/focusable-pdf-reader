@@ -42,16 +42,15 @@ export function RemarkLayer({
     <div className="remark-layer" role="group" aria-label="Notes of this PDF">
       {strips.map((strip) => {
         const written = hasNoteText(strip.remark);
-        // The hover hint carries a line of the note; a blank strip has none, and
-        // saying so is more use than an em dash after the page number.
-        const what = written ? noteSummary(strip.remark, 140) : BLANK_LABEL;
+        // No `title`: the badge is a mark on the page, not a place to read the note
+        // from. What it means is said in the notes column it opens, and the label
+        // below says the same thing to a screen reader without a tooltip in the way.
         return (
           <button
             key={strip.id}
             type="button"
             ref={(node) => registerNode(strip.id, node)}
             className={`remark-marker${written ? "" : " is-blank"}`}
-            title={`Page ${strip.page_number} — ${what}\nClick to show it in Notes of this PDF, double-click to put the strip on the page.`}
             aria-label={`Note on page ${strip.page_number}: ${written ? noteSummary(strip.remark, 60) : BLANK_LABEL}. Click to show it in Notes of this PDF, double-click to put the strip on the page.`}
             onClick={(event) => onRemarkClick(strip, event)}
             onDoubleClick={() => onRemarkDoubleClick(strip)}

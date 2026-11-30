@@ -59,6 +59,40 @@ export function releaseCaret(owner: CaretOwner | null | undefined): void {
   if (active instanceof HTMLElement) active.blur();
 }
 
+/** What is asking for the caret, which is what decides whether it may be moved. */
+export type CaretClaim = {
+  /** The document's caret is already inside the box. */
+  inside: boolean;
+  /**
+   * - `open` — the box has just been drawn, and it was drawn to be typed in.
+   * - `press` — a press landed inside the box, which is a reader asking for it.
+   * - `wander` — the caret was inside the box and has left on its own.
+   */
+  reason: "open" | "press" | "wander";
+  /** Nothing has been written in the box yet: it is still the one just opened. */
+  untouched: boolean;
+};
+
+/**
+ * May this box take the caret now?
+ *
+ * A caret already inside the box is nobody's to take: asking again would move a
+ * reader's own caret to the end of the writing, mid-word. That is the one hard
+ * rule; everything else is about not overruling a reader who has moved on.
+ *
+ * A box that has just opened, or one the reader has just pressed, is a box being
+ * typed in, so it asks and takes. A box whose caret has wandered off asks only
+ * while it is **untouched**: a reader who has already written something may have
+ * left on purpose, and chasing them would be the box refusing to let go. The
+ * untouched case is the one that matters — the box that opens, paints, and takes
+ * nothing is the box the reader types into nowhere.
+ */
+export function shouldTakeCaret(claim: CaretClaim): boolean {
+  if (claim.inside) return false;
+  if (claim.reason === "open" || claim.reason === "press") return true;
+  return claim.untouched;
+}
+
 /**
  * Take the caret for a field that was opened to be typed in — the mirror of
  * `releaseCaret`.

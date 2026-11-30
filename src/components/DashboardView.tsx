@@ -21,6 +21,7 @@ import { copiedDocumentTags, copyDocumentTags } from "../documentTagClipboard";
 import { pdfDocumentApi } from "../store/api/pdfDocumentApi";
 import { pdfDocumentFolderApi } from "../store/api/pdfDocumentFolderApi";
 import { formatSavedAt } from "../notesText";
+import { forgetNotesListPlace } from "../notesListPlace";
 import {
   DEFAULT_NOTES_VIEW_DOCUMENTS,
   clampNotesViewDocumentsWidth,
@@ -502,6 +503,9 @@ export function DashboardView({
     async (document: PdfDocumentListItem) => {
       try {
         await deleteDocument(document.id).unwrap();
+        // The list's place was this document's; a row that is gone must not leave a
+        // memory behind for an id nobody can select again.
+        forgetNotesListPlace(document.id);
         onDocumentDeleted?.(document);
       } catch (cause) {
         onStatus?.(apiErrorMessage(cause) ?? "Could not delete that document.");
@@ -895,7 +899,10 @@ export function DashboardView({
         {selectedDocument ? (
           <StripList
             // A different document is a different list: remount so local editing
-            // state and the pending-edit request do not leak across documents.
+            // state and the pending-edit request do not leak across documents. What
+            // must survive the remount — the folders the reader had opened and where
+            // the list was scrolled — is kept per document in `notesListPlace.ts`,
+            // so coming back to a document does not start its list over.
             key={selectedDocument.id}
             pdfDocumentId={selectedDocument.id}
             filePath={selectedDocument.file_path}

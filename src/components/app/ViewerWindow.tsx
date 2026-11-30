@@ -1044,11 +1044,15 @@ export function ViewerWindow() {
   /**
    * The annotation tool, on or off.
    *
-   * `A`, the toolbar's Annotate button and the page's own menu all mean the same
-   * thing — take the tool or put it down. Armed, one click on a page pins a piece
-   * of text where it landed: the point is the click, and the editor opens on it.
-   * The pins belong to the document, so they show in the viewer, in every note
-   * card's preview of that page, and in every window.
+   * `A` and the toolbar's Annotate button mean the same thing — take the tool or put
+   * it down. Armed, one click on a page pins a piece of text where it landed: the point
+   * is the click, and the editor opens on it. The pins belong to the document, so they
+   * show in the viewer, in every note card's preview of that page, and in every window.
+   *
+   * The page's own menu is not this: its **Add annotation here** writes one pin at the
+   * point the press fell and leaves the tool as it was (`addAnnotationAt`), because a
+   * reader who asked for one annotation did not ask for the whole paper to become a
+   * placing surface.
    *
    * Only one tool is down at a time: arming this one puts the highlight pen away,
    * and putting the highlight pen down (anywhere in the app) puts this one away.
@@ -3024,14 +3028,22 @@ export function ViewerWindow() {
    * it on the column's line. `setRevealStripId` is that request: the same one a
    * badge makes, answered by `StripList` in this window or in the window the
    * column was popped out into.
+   *
+   * `placeCard: false` is the one press that asks the column for nothing: the card's
+   * own page picture, pressed in the column beside this page. The column marked the
+   * card as the press began (the wobble), and the card is on screen by definition —
+   * the picture is part of it — so naming it again would only scroll the list to put
+   * it a fifth of the way down, sliding the card out from under the pointer still on
+   * it. A press answered in a window of its own places the card: a window that had to
+   * be opened has no place to keep, and the card is where the reader is taken.
    */
   const showStripHere = useCallback(
-    (strip: StripBand) => {
+    (strip: StripBand, options: { placeCard?: boolean } = {}) => {
       // The passage is on the page, so the page comes up first: a window asked to
       // stand on a strip while it was browsing the Dashboard would otherwise move
       // its band where nobody can see it.
       switchView("pdf");
-      setRevealStripId(strip.id);
+      if (options.placeCard !== false) setRevealStripId(strip.id);
       parkSavedStrip(strip);
     },
     [parkSavedStrip, setRevealStripId, switchView],
@@ -3043,9 +3055,9 @@ export function ViewerWindow() {
    * The web-build answer, and the "here" half of the shared rule below.
    */
   const showNoteHere = useCallback(
-    (strip: StripBand) => {
+    (strip: StripBand, options: { placeCard?: boolean } = {}) => {
       showNotes();
-      showStripHere(strip);
+      showStripHere(strip, options);
     },
     [showNotes, showStripHere],
   );
@@ -3116,12 +3128,17 @@ export function ViewerWindow() {
     async (
       document: PassageDocument,
       target: PassageTarget,
-      options: { selfMayAnswer?: boolean } = {},
+      options: { selfMayAnswer?: boolean; placeCard?: boolean } = {},
     ) => {
       const selfMayAnswer = options.selfMayAnswer !== false;
       /** The window that has the document shows the passage itself. */
       const showHere = () => {
-        if (target.kind === "note") showNoteHere(target.strip);
+        // `placeCard` reaches the note's answer only: a pin is a point on the page and
+        // has no card to place. And it is the *local* answer that carries it — the
+        // bridge below is told nothing about it, because a window this one had to ask
+        // is a window being opened, and an opened window places the card it was opened
+        // on (see `showStripHere`).
+        if (target.kind === "note") showNoteHere(target.strip, { placeCard: options.placeCard });
         else showAnnotationHere({ filePath: document.filePath, annotation: target.annotation });
       };
 
@@ -3290,11 +3307,13 @@ export function ViewerWindow() {
     detached: notesDetached,
     context: notesContext,
     // A card clicked in the popped-out column follows the same rule as one clicked
-    // here: the strip is shown where its document is (`openPassageInWindow`).
-    openNote: (filePath, strip) =>
+    // here: the strip is shown where its document is (`openPassageInWindow`), with the
+    // column's word on whether its list wants the card placed (`placeCard`).
+    openNote: (filePath, strip, openOptions) =>
       void openPassageInWindow(
         { filePath, id: strip.pdf_document_id },
         { kind: "note", strip },
+        { placeCard: openOptions?.placeCard },
       ),
     clearReveal,
     clearPendingEdit: () => setPendingNoteEditId(null),
@@ -3815,6 +3834,13 @@ export function ViewerWindow() {
    * the right-click fell rather than where the menu was. A PDF that is not in the
    * library has no row a pin could belong to, so the press is refused with a
    * message instead of an editor that could only open onto a refusal.
+   *
+   * The pin is placed, not the **tool**: this item writes one annotation and the
+   * annotation tool is left as the reader had it, so the page does not turn into a
+   * placing surface — a crosshair over paper that a stray click would pin again — just
+   * because one pin was asked for. The pen still goes down: a click with the pen armed
+   * lays a stroke, and the reader is now writing, not marking
+   * (`viewerSlice`'s one-tool rule).
    */
   const addAnnotationAt = useCallback(
     (spot: { page: number; point: PagePoint }, clientX: number, clientY: number) => {
@@ -3822,10 +3848,10 @@ export function ViewerWindow() {
         setSavedToast("This PDF is not in the library yet, so it cannot hold annotations.");
         return;
       }
-      setAnnotationMode(true);
+      setHighlightMode(false);
       beginAnnotation(spot.page, spot.point, clientX, clientY);
     },
-    [beginAnnotation, openDocumentId, setAnnotationMode],
+    [beginAnnotation, openDocumentId, setHighlightMode],
   );
 
   /**
@@ -3947,10 +3973,11 @@ export function ViewerWindow() {
       toggleHighlightPen: (brushPt) => toggleHighlightPen(brushPt),
       toggleNotesPanel,
       openSearch: search.openSearch,
-      openNote: (filePath, strip) =>
+      openNote: (filePath, strip, openOptions) =>
         void openPassageInWindow(
           { filePath, id: strip.pdf_document_id },
           { kind: "note", strip },
+          { placeCard: openOptions?.placeCard },
         ),
       revealNote: (note) => void showReferencedNote(note),
       revealAnnotation: (annotation) => void showReferencedAnnotation(annotation),
@@ -4041,7 +4068,20 @@ export function ViewerWindow() {
                   },
                   annotations: {
                     ofPage: annotationsOfPage,
-                    toolArmed: annotationMode,
+                    /**
+                     * Whether the paper is a placing surface — and it is only that
+                     * while no pin is being written.
+                     *
+                     * A box holding a draft answers a press on the paper by putting the
+                     * pen down: the draft is dropped (a new pin) or kept (a pin being
+                     * changed). Leaving the catch armed under it said the opposite — a
+                     * crosshair over the page, and a click that dropped the box and
+                     * opened another one where it landed, which reads as the pin being
+                     * dragged by the pointer. So the tool's own state is what arms the
+                     * catch, and a draft standing over the page is what keeps it out of
+                     * the way until the box is gone.
+                     */
+                    toolArmed: annotationMode && annotationDraft === null,
                     onPlace: beginAnnotation,
                     onMenu: openAnnotationMenu,
                     foundId: foundAnnotationId,

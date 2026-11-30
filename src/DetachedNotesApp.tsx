@@ -145,6 +145,10 @@ export default function DetachedNotesApp() {
       void emitToWindow(owner, NotesEvent.OpenStrip, {
         filePath: documentPath,
         strip,
+        // This column pressed the picture, so the card is already on screen here, with
+        // the pointer still on it: the viewer stands the page on the strip and leaves
+        // this list's place alone. `strip` is marked here, by the press itself.
+        placeCard: false,
       } satisfies OpenStripRequest);
     },
     [documentPath, owner],

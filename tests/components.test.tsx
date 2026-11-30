@@ -190,15 +190,18 @@ describe("RemarkLayer", () => {
     ] as unknown as Note[];
     const html = render(strips);
     expect(html).toContain('class="remark-layer"');
-    expect(html).toContain("Page 3 — A passage worth keeping");
     expect(html).toContain('class="remark-marker"');
+    // The badge marks the page; it is not a place to read the note from. The
+    // writing is in the notes column, and the label says where a press goes.
+    expect(html).not.toContain("title=");
+    expect(html).toContain("Note on page 3: A passage worth keeping");
   });
 
   test("a saved strip with no note still wears an icon and a line, drawn hollow", () => {
     // Saving is the act the badge answers to; the note can be left unwritten.
     const html = render([{ id: 8, page_number: 2, remark: "" }] as unknown as Note[]);
     expect(html).toContain('class="remark-marker is-blank"');
-    expect(html).toContain("Page 2 — saved, no note written yet");
+    expect(html).toContain("Note on page 2: saved, no note written yet");
   });
 
   test("a note of only whitespace is drawn hollow too", () => {

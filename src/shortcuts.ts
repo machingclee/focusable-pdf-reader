@@ -88,3 +88,26 @@ export function pressSurface(target: Element | null): PressSurface {
 export function surfaceKeepsScrollHistory(surface: PressSurface): boolean {
   return surface === "dialog" || surface === "log";
 }
+
+/**
+ * Whether a box that is being written in owns this keystroke.
+ *
+ * The viewer answers bare letters — `T`, `H`, `A`, `[`, `]` — and every one of them
+ * would be a letter of the sentence being written if the caret were where it was put.
+ * So while a pin is being written the keyboard is the box's, and a press with no
+ * Command or Control on it is not the viewer's **whether or not** the box's field is
+ * what the browser says has the caret.
+ *
+ * That last part is the point. A box can be open and empty with the caret somewhere
+ * else — the notes column's parked editor still holding it, WebKit having moved it to
+ * `<body>` when the menu item the box opened from was removed — and then the letters
+ * of a sentence reach the viewer's own handler. `A` there would put the annotation tool
+ * down and take the box with it, which from the reader's side is "the editor ate my
+ * first letter and then closed itself". A writing box owns the letters; the chords are
+ * still the app's, and `Escape` is answered before this is ever asked.
+ */
+export function draftOwnsKey(event: ShortcutKey, writing: boolean): boolean {
+  if (!writing) return false;
+  return !(event.metaKey || event.ctrlKey);
+}
+

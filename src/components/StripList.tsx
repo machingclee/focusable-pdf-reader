@@ -52,6 +52,13 @@ import type {
 } from "../types/dto";
 import { planStripDrop, type StripGroup } from "../stripOrder";
 import { cardScrollTop } from "../notesScroll";
+import {
+  rememberedListTop,
+  rememberedOpenGroups,
+  rememberListTop,
+  rememberOpenGroups,
+  restoreListTop,
+} from "../notesListPlace";
 import { restartClassAnimation } from "../stripMark";
 import { insertAtSelection, pasteInsertion, replaceImageWidth } from "../markdown/noteImages";
 import { useMarkdownShortcuts } from "../markdown/useMarkdownShortcuts";
@@ -82,6 +89,18 @@ import { useAnnotationTexts } from "./annotation/useAnnotationTexts";
  * exactly as the wobble finished, which read as the click being taken back.
  */
 const SELECTION_HOLD_MS = 3000;
+
+/**
+ * How long the list keeps taking itself back to its remembered offset after a mount.
+ *
+ * The place is written before the first paint, so a list whose cards are already
+ * parsed lands exactly where the reader left it. The frames after that are for the
+ * cards that are still growing: a note's markdown is parsed a beat after the card
+ * arrives, a page picture is painted a frame or two in, and either of them makes the
+ * content above the offset taller than the offset was measured against. A second is
+ * the same window the reveal's placement gets for the same reason.
+ */
+const LIST_PLACE_SETTLE_MS = 1000;
 
 /**
  * The class that plays the wobble.
@@ -279,6 +298,11 @@ export type StripListProps = {
    * (`useNotesScrollPlace` owns the other end). It arrives and leaves with the list —
    * a document with no strips has no scroller at all — so it is a callback rather
    * than a ref object the host would have to keep checking.
+   *
+   * A host that registers the scroller owns its place, and the list then keeps no
+   * offset of its own for that document (`notesListPlace.ts`): the two would fight
+   * over the same box. The Dashboard passes none, which is what makes its lists come
+   * back scrolled where the reader left them.
    */
   registerListScroller?: (node: HTMLDivElement | null) => void;
 };
@@ -370,11 +394,140 @@ export function StripList({
   /** Where the empty-space menu was asked for, or null when it is closed. */
   const [newFolderAt, setNewFolderAt] = useState<{ x: number; y: number } | null>(null);
   /**
+   * The folds this list came back with, from the document's remembered place.
+   *
+   * The starting folds are the remembered ones rather than the empty default: the
+   * Dashboard mounts a fresh list for each document the rail selects, and the folds the
+   * reader made a click ago have to come back with them. A document nobody has folded
+   * in answers nothing, which is still the default of every group closed.
+   *
+   * They are also the answer to "is this fold a restore or a press?". These groups are
+   * open from the first frame, so the board must not draw them as a reveal: the
+   * animation is what an *opening* looks like, and a document switch that played it
+   * would read as the list folding itself shut and opening again — exactly what coming
+   * back must not look like. It also has to be their final height before the scroll is
+   * taken back, or the two would chase each other through the growth. A folder the
+   * reader opens from here on is not in this set and keeps its animation.
+   */
+  const [restoredGroups] = useState<Set<number | null>>(() =>
+    rememberedOpenGroups(pdfDocumentId),
+  );
+  /**
    * Which groups the reader has opened. Empty means every folder is closed, so the
    * column opens as a list of folder names and the one button above it reads "Expand
    * all" — see `folderCollapse.ts`.
    */
-  const [open, setOpen] = useState<Set<number | null>>(() => new Set());
+  const [open, setOpen] = useState<Set<number | null>>(() => new Set(restoredGroups));
+
+  // The folds belong to the document, not to this mount: written back as they change,
+  // so the next list of the same document starts where this one left off.
+  useEffect(() => {
+    rememberOpenGroups(pdfDocumentId, open);
+  }, [open, pdfDocumentId]);
+
+  /**
+   * The list's scroller, while it is drawn, and the pass that puts it back.
+   *
+   * Where the list is scrolled is the other half of the place a document is left in,
+   * and the half a remount throws away hardest: a fresh scroller starts at zero, so the
+   * reader who comes back to a document lands at the top of a list they had read
+   * halfway down. The offset travels the way the folds do, through
+   * `notesListPlace.ts`: written as the reader scrolls, and taken back when the list
+   * mounts for that document again.
+   */
+  const listScroller = useRef<HTMLDivElement | null>(null);
+  /** The frame still taking the list back to its place, if any. */
+  const restoreFrame = useRef<number | null>(null);
+  /** The offset that pass last wrote, so its own scroll is not read as the reader's. */
+  const restoreWrote = useRef(0);
+
+  const stopRestore = useCallback(() => {
+    if (restoreFrame.current === null) return;
+    window.cancelAnimationFrame(restoreFrame.current);
+    restoreFrame.current = null;
+  }, []);
+
+  /**
+   * Take the list back to where this document was left.
+   *
+   * The first write happens in the scroller's ref, before the frame is painted, so a
+   * list of already-parsed cards never paints its top; the frames after it are the
+   * fallback for one still growing. The pass lets go the instant the reader scrolls —
+   * their offset is the place now — which is what keeps it from dragging the list out
+   * from under a hand that is already moving it.
+   */
+  const takeListPlace = useCallback(
+    (node: HTMLDivElement) => {
+      stopRestore();
+      const wanted = rememberedListTop(pdfDocumentId);
+      // Nothing to take back, or a box with no layout yet (a list mounted while its
+      // tab is hidden): a write there would be clamped to nothing.
+      if (wanted <= 0 || node.clientHeight <= 0) return;
+
+      const deadline = performance.now() + LIST_PLACE_SETTLE_MS;
+      const take = () => {
+        restoreFrame.current = null;
+        const next = restoreListTop(wanted, node.scrollHeight - node.clientHeight);
+        if (Math.abs(node.scrollTop - next) > 1) {
+          restoreWrote.current = next;
+          node.scrollTop = next;
+        }
+        if (performance.now() > deadline) return;
+        restoreFrame.current = window.requestAnimationFrame(take);
+      };
+      take();
+    },
+    [pdfDocumentId, stopRestore],
+  );
+
+  /** The reader scrolled: where the list rests now is where this document is left. */
+  const onListScroll = useCallback(() => {
+    const node = listScroller.current;
+    if (!node) return;
+    if (restoreFrame.current !== null) {
+      // This pass's own write: the place is still the one being taken back, and
+      // rewriting it here would pin the list to a clamped offset it is about to grow
+      // out of.
+      if (Math.abs(node.scrollTop - restoreWrote.current) <= 1) return;
+      // The reader's hand on a list that is still being put back: they have said
+      // where they want it, and that answers louder than the place it was left at.
+      stopRestore();
+    }
+    rememberListTop(pdfDocumentId, node.scrollTop);
+  }, [pdfDocumentId, stopRestore]);
+
+  /**
+   * The scroller's ref: the host's registration, and this list's own place.
+   *
+   * A callback rather than the prop itself because the same box has two keepers: the
+   * host that tracks the column's place (`useNotesScrollPlace`, the docked column's
+   * history) and this list's memory. Both are told about the same element, but a list
+   * the host is tracking keeps no offset of its own — recording one would overwrite the
+   * dashboard's memory with a scroll the reader made in a differently shaped column,
+   * and restoring one would fight the place a step has just put that column at.
+   */
+  const attachListScroller = useCallback(
+    (node: HTMLDivElement | null) => {
+      const previous = listScroller.current;
+      if (previous === node) return;
+      if (previous) previous.removeEventListener("scroll", onListScroll);
+      listScroller.current = node;
+      registerListScroller?.(node);
+      if (!node) {
+        stopRestore();
+        return;
+      }
+      if (registerListScroller) return;
+      node.addEventListener("scroll", onListScroll, { passive: true });
+      takeListPlace(node);
+    },
+    [onListScroll, registerListScroller, stopRestore, takeListPlace],
+  );
+
+  // A pass still taking the place after the list goes away would scroll a scroller it
+  // no longer owns.
+  useEffect(() => () => stopRestore(), [stopRestore]);
+
   const folderIds = useMemo(() => folders.map((folder) => folder.id), [folders]);
   /**
    * How many notes each folder really holds.
@@ -608,13 +761,17 @@ export function StripList({
    */
   const revealStrip = useCallback(
     (strip: Note) => {
+      // Asking for one card says where the list should be; the offset this document
+      // was left at does not, and the pass taking it back would fight the placement
+      // below.
+      stopRestore();
       setOpen((current) => openGroup(current, strip.note_folder_id));
       // The badge marks the card the same way a click does: the wobble is what moves
       // it into view, and the column may be scrolled away from it.
       markSelected(strip.id);
       setPendingRevealId(strip.id);
     },
-    [markSelected],
+    [markSelected, stopRestore],
   );
 
   /**
@@ -1074,7 +1231,7 @@ export function StripList({
     // A waiting reveal wins (its card may be the one being scrolled to), then an
     // open editor, because that is the card the caret is in.
     const target = strip.id === (pendingRevealId ?? edit?.id ?? selectedId);
-    // Plain text only for the tooltip and the "has a note" test; the card
+    // Plain text only for the preview's label and the "has a note" test; the card
     // itself renders the markdown.
     const summary = noteSummary(strip.remark);
     const hasNote = hasNoteText(strip.remark);
@@ -1128,7 +1285,10 @@ export function StripList({
             band={strip}
             highlights={strip.highlights}
             annotations={strip.annotations}
-            title={label || `Page ${strip.page_number}`}
+            // What the picture answers to a screen reader. Not a tooltip: the
+            // passage is the card's picture, and a paragraph of it hung under the
+            // pointer would cover the lines the reader is pointing at.
+            openLabel={label || `Page ${strip.page_number}`}
             // Every card in the list paints its page as it is mounted, rather than
             // when it is scrolled to: a column of notes is read by scrolling, and a
             // card that arrives as a blank box filling in reads as a flicker.
@@ -1404,13 +1564,16 @@ export function StripList({
         (!filtering || shownNotes.matched > 0) && (
           // The scroller the host may be keeping the column's place on. A callback
           // ref, because the box appears (and goes) with the strips.
-          <div className="notes-strip-scroll" ref={registerListScroller}>
+          <div className="notes-strip-scroll" ref={attachListScroller}>
             <StripFolderBoard
               // A filtered list draws only the matches, with every group open;
               // the unfiltered one draws the document as it is.
               folders={filtering ? shownNotes.folders : folders}
               unfiled={filtering ? shownNotes.unfiled : unfiled}
               open={filtering ? allGroupsOpen : open}
+              // The folds this mount came back with, drawn already open rather than
+              // revealed — see `restoredGroups`.
+              restoredGroups={restoredGroups}
               filtering={filtering}
               stripTotals={stripTotalsByFolder}
               onToggleGroup={toggleGroupOpen}

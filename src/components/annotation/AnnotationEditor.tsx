@@ -176,12 +176,15 @@ export function AnnotationEditor({
   // from bubbling, so a handler on the box would never see them.
   useMarkdownShortcuts({ onSave: commit, onSubmit: commit });
 
-  // The box was opened to be typed in, so it takes the caret — and insists for a couple
-  // of frames, because the press that placed it is still finishing (the page's own
-  // click) and the notes column's card editor can still be holding the caret from the
-  // note that was open before it (`useEditorCaret`). Without this the box paints itself
-  // and takes nothing, and every letter typed lands in a field nobody can see.
-  useEditorCaret(boxRef, paneRef);
+  // The box was opened to be typed in, so it takes the caret — and keeps asking for it
+  // while there is still nothing written in it, because a box that paints itself and
+  // takes nothing is a box the reader types into nowhere. The opening press is still
+  // finishing, Monaco's pane has not stood up yet, and the menu item this box came from
+  // has just been taken out of the page, which WebKit answers by moving the caret to
+  // `<body>` — any of which can leave the caret outside a box nobody has typed in
+  // (`useEditorCaret`). Once there is writing, the question is not asked again: a
+  // reader who has moved on is not overruled.
+  useEditorCaret(boxRef, paneRef, { untouched: !saving && draft.trim().length === 0 });
 
   // A press anywhere else puts the box away, the way the other menus are
   // dismissed. The draft goes with it: this box is a note being written on paper,

@@ -8,7 +8,13 @@
  * reader as a field that will not take typing, which is why they are one case here.
  */
 import { describe, expect, test } from "bun:test";
-import { caretInside, releaseCaret, takeCaret, type CaretOwner } from "../src/editorCaret";
+import {
+  caretInside,
+  releaseCaret,
+  shouldTakeCaret,
+  takeCaret,
+  type CaretOwner,
+} from "../src/editorCaret";
 
 /** A stand-in for a DOM subtree: membership is what the real `contains` answers. */
 function owner(members: readonly unknown[]): CaretOwner {
@@ -125,5 +131,47 @@ describe("takeCaret", () => {
     const pane = { focus() {}, focused: false };
     expect(() => takeCaret(null, () => null, pane, null)).not.toThrow();
     expect(pane.focused).toBe(false);
+  });
+});
+
+/**
+ * Whether the box may take the caret *now*.
+ *
+ * The rule exists because "take the caret" cannot be a single decision made at mount:
+ * the box is drawn before its pane exists, before the press that placed it has
+ * finished, and while a field nobody can see may still be holding the keyboard. The
+ * cases below are the three reasons to ask, and the one reason to decline.
+ */
+describe("shouldTakeCaret", () => {
+  test("the box that has just been drawn asks, and takes", () => {
+    // The reason this module exists: a box that paints itself and takes nothing is a
+    // box the reader types into nowhere.
+    expect(shouldTakeCaret({ inside: false, reason: "open", untouched: true })).toBe(true);
+    // Even one that opens on writing of its own (a pin being changed in place): its
+    // caret belongs where the writing stopped, not wherever the browser left it.
+    expect(shouldTakeCaret({ inside: false, reason: "open", untouched: false })).toBe(true);
+  });
+
+  test("a press inside the box always asks again", () => {
+    // Pressing the field is a reader asking for the caret, however many times the box
+    // has lost it since it opened.
+    expect(shouldTakeCaret({ inside: false, reason: "press", untouched: false })).toBe(true);
+  });
+
+  test("a caret that wandered off is chased only while the box is untouched", () => {
+    // An empty box that has lost the caret has no reader's caret to protect: it keeps
+    // asking, which is what makes the box that opens and takes nothing impossible.
+    expect(shouldTakeCaret({ inside: false, reason: "wander", untouched: true })).toBe(true);
+    // A box with writing in it may have been left on purpose. Chasing the caret back
+    // would be the box refusing to let the reader go, which is worse than the loss.
+    expect(shouldTakeCaret({ inside: false, reason: "wander", untouched: false })).toBe(false);
+  });
+
+  test("a caret already inside the box is nobody's to take", () => {
+    // Asking again moves the reader's own caret to the end of the writing. This holds
+    // for every reason, including the box's own mount.
+    expect(shouldTakeCaret({ inside: true, reason: "open", untouched: true })).toBe(false);
+    expect(shouldTakeCaret({ inside: true, reason: "press", untouched: true })).toBe(false);
+    expect(shouldTakeCaret({ inside: true, reason: "wander", untouched: true })).toBe(false);
   });
 });

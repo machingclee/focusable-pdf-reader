@@ -45,8 +45,12 @@ export type NotesWindowBridgeOptions = {
   /**
    * Show this strip — the press happened in the other window, which is the column of
    * *this* viewer's document, so the passage is shown here.
+   *
+   * `placeCard` is the column's word on whether its list also wants the card put on
+   * its line: false when the pressed card is one of its own, which is the everyday
+   * case — see `OpenStripRequest`.
    */
-  openNote: (filePath: string, strip: Note) => void;
+  openNote: (filePath: string, strip: Note, options?: { placeCard?: boolean }) => void;
   /** The other window has placed the card it was asked for. */
   clearReveal: () => void;
   /** The other window has put the caret in the card a save asked for. */
@@ -106,8 +110,8 @@ export function useNotesWindowBridge({
 
   useEffect(
     () =>
-      subscribe<OpenStripRequest>(NotesEvent.OpenStrip, ({ filePath, strip }) => {
-        latestOpenNote.current(filePath, strip);
+      subscribe<OpenStripRequest>(NotesEvent.OpenStrip, ({ filePath, strip, placeCard }) => {
+        latestOpenNote.current(filePath, strip, { placeCard });
         // The band follows the card, but this window does not come forward with
         // it: the press happened in the popped-out column, and raising this one
         // would take the caret out of the note the reader just clicked. They see

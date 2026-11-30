@@ -186,7 +186,20 @@ export type NotesContext = {
 export type CacheStalePayload = { source: string };
 
 /** notes → main: show this strip in a viewer window. */
-export type OpenStripRequest = { filePath: string; strip: Note };
+export type OpenStripRequest = {
+  filePath: string;
+  strip: Note;
+  /**
+   * Whether the viewer that answers should also put the card on the column's line.
+   *
+   * Absent means yes, which is right for a press the column cannot see answered — the
+   * answer lands beside it, in the viewer's own column. The popped-out column sends
+   * `false`: the card it pressed is on screen, in that column, and the viewer's answer
+   * would come back as a reveal that scrolls the column out from under the pointer
+   * still on the picture.
+   */
+  placeCard?: boolean;
+};
 
 /**
  * The default this window is created with, before any size has been saved.
