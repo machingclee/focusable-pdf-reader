@@ -604,13 +604,15 @@ export type NoteCardInput = {
   /** The document it belongs to, printed above the card as its provenance. */
   documentName: string;
   /**
-   * The strip's band as a PNG data URL, when it could be painted.
+   * Bands as PNG data URLs, by strip id: this note's, and the ones the notes
+   * inside it point at.
    *
-   * A document that has moved has no page to render, and the note is still
-   * worth copying: the card is then its text, exactly as the export draws a
-   * strip whose picture it could not paint.
+   * A nested note is drawn with its own page picture (`nestedNoteHtml`), so the
+   * pictures of the notes this one references travel too — an id with no entry is
+   * simply a card drawn without its band, which is what a document that has moved,
+   * or a reference into another PDF, looks like.
    */
-  picture?: string | null;
+  pictures?: ReadonlyMap<number, string>;
   /**
    * Every strip of the document, so a `[note:<id>]` inside this note is drawn as
    * the note it names. Only this strip's picture is passed on: the cards a note
@@ -661,8 +663,7 @@ export function buildNoteCard(input: NoteCardInput): NoteCard {
   const notes = input.notes ?? [];
   const index: ExportIndex = {
     notes: new Map(notes.map((note) => [note.id, note])),
-    thumbnails:
-      input.picture != null ? new Map([[input.strip.id, input.picture]]) : undefined,
+    thumbnails: input.pictures,
     annotations: annotationsForExport(input.annotations, notes),
   };
 

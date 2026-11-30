@@ -56,7 +56,7 @@ describe("buildNoteCard", () => {
     const card = buildNoteCard({
       strip: strip(2, 5, "Look\n\n[annotation:11]"),
       documentName: "Doc",
-      picture: "data:image/png;base64,AAAA",
+      pictures: new Map([[2, "data:image/png;base64,AAAA"]]),
       annotations: [pin(11, 5, "pinned words")],
     });
     expect(card.html).toContain('class="strip-picture"');
@@ -94,7 +94,7 @@ describe("buildNoteCard", () => {
     const card = buildNoteCard({
       strip: strip(3, 4, "note"),
       documentName: "Doc",
-      picture: "data:image/png;base64,AAAA",
+      pictures: new Map([[3, "data:image/png;base64,AAAA"]]),
     });
     expect(card.html).toContain('class="strip-picture"');
     expect(card.html).toContain('src="data:image/png;base64,AAAA"');
@@ -110,6 +110,39 @@ describe("buildNoteCard", () => {
     expect(card.html).toContain('class="note is-empty"');
     expect(card.html).toContain("Excerpt of page 6");
     expect(card.html).toContain("no note");
+  });
+
+  test("a note it points at is drawn with its own page under it", () => {
+    // A nested note is a card too, and a card is a page with the note below it. The
+    // first picture of a card had the outer band and nothing for its references:
+    // the note inside read as text in a box.
+    const outer = strip(2, 5, "Read [note:9] again");
+    const inner = strip(9, 3, "The note that is pointed at");
+    const pictures = new Map([
+      [2, "data:image/png;base64,OUTER"],
+      [9, "data:image/png;base64,INNER"],
+    ]);
+    const card = buildNoteCard({
+      strip: outer,
+      documentName: "Doc",
+      notes: [outer, inner],
+      pictures,
+    });
+    expect(card.html).toContain('src="data:image/png;base64,OUTER"');
+    expect(card.html).toContain('src="data:image/png;base64,INNER"');
+    expect(card.html.match(/class="strip-picture"/g)).toHaveLength(2);
+  });
+
+  test("a reference into someone else's document is drawn without a band", () => {
+    // Nothing here can paint it, so the nested card is its words — the same shape as
+    // a document that has moved.
+    const card = buildNoteCard({
+      strip: strip(2, 5, "Read [note:404]"),
+      documentName: "Doc",
+      pictures: new Map([[2, "data:image/png;base64,OUTER"]]),
+    });
+    expect(card.html).toContain("is not in this document");
+    expect(card.html.match(/class="strip-picture"/g)).toHaveLength(1);
   });
 
   test("a note it points at is drawn as a note", () => {

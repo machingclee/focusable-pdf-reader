@@ -54,7 +54,13 @@ import { escapeKeptByEditor } from "./escapeDismiss";
 import { isTypingTarget } from "./isTypingTarget";
 import { PLATFORM } from "./platform";
 import { pointerSpot } from "./pointerSpot";
-import { panelShortcut, pressSurface, scrollHistoryShortcut, surfaceKeepsScrollHistory } from "./shortcuts";
+import {
+  draftOwnsKey,
+  panelShortcut,
+  pressSurface,
+  scrollHistoryShortcut,
+  surfaceKeepsScrollHistory,
+} from "./shortcuts";
 import { highlightSessionKey } from "./stripHighlight";
 import { STRIP_STEP, stripScreenPx } from "./stripMetrics";
 import { brushUnderPoint } from "./textBrush";
@@ -212,6 +218,12 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
         setAnnotationMode(false);
         return;
       }
+      /* A pin being written owns the letters, wherever the browser thinks the caret
+         is. The box is there to be typed in, so a bare `T`, `H`, `A`, `[` or `]` is a
+         letter of the writing — never a tool toggle that would also take the box down
+         with it (`draftOwnsKey`). The chords stay the app's: `⌘F`, `⌘S` and the zoom
+         keys still answer, and Escape has already been answered above. */
+      if (draftOwnsKey(event, annotationDraft !== null)) return;
       // A highlight's menu is the pen's own surface. Escape closes the menu and
       // leaves the pen armed, so the press still has a step to take before it
       // would put the pen down — the menu is a layer over the pen, not over it.

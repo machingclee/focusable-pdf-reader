@@ -51,8 +51,15 @@ export type ViewerCommands = {
    * Dashboard names the row it is listing, which is not necessarily the document on
    * screen. Where the note is shown follows from that: this window when it already
    * has that document, otherwise a viewer window on it (`showPassageInViewer`).
+   *
+   * `placeCard` is the one thing the caller knows and this window does not: the press
+   * came from the card's own picture, so the card is on screen by definition. Its
+   * column then only points at it, instead of scrolling the list to put it a fifth of
+   * the way down — the card jumping out from under the pointer that pressed it. It
+   * says nothing about a window opened for the note: a window that had to be opened
+   * has no place to keep, so it always places the card it was opened on.
    */
-  openNote: (filePath: string, strip: Note) => void;
+  openNote: (filePath: string, strip: Note, options?: { placeCard?: boolean }) => void;
   /** A `[note:<id>]` reference was clicked: show that note's document. */
   revealNote: (note: NoteWithDocument) => void;
   /** A `[annotation:<id>]` reference was clicked: scroll onto that pin. */

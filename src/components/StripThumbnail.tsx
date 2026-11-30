@@ -148,7 +148,7 @@ export function StripThumbnail({
   band,
   highlights = "[]",
   annotations = "[]",
-  title,
+  openLabel,
   eager = false,
   onOpen,
 }: {
@@ -172,8 +172,14 @@ export function StripThumbnail({
    * scroll through and the paint is the only thing on screen anyway.
    */
   eager?: boolean;
-  /** What the open control announces. */
-  title?: string;
+  /**
+   * What the open control announces.
+   *
+   * It is a label, not a tooltip: the page is the card's picture, and a paragraph of
+   * the note hanging under the pointer hides the very passage the reader is pointing
+   * at. What the card says is written on the card, below it.
+   */
+  openLabel?: string;
   /** Click the page to open the strip. */
   onOpen?: () => void;
 }) {
@@ -501,8 +507,7 @@ export function StripThumbnail({
           <button
             type="button"
             className="notes-shot-hit"
-            title={title}
-            aria-label={title || "Open this strip"}
+            aria-label={openLabel || "Open this strip"}
             onClick={onOpen}
           />
         )}

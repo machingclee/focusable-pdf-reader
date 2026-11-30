@@ -178,8 +178,13 @@ export function AnnotationInlineEditor({
 
   // The box was opened to be typed in, so it takes the caret — and insists for a couple
   // of frames, because the press that opened it is still finishing and a parked field
-  // may still be letting go (`useEditorCaret`).
-  useEditorCaret(boxRef, paneRef, annotation.id);
+  // may still be letting go (`useEditorCaret`). It opens on writing of its own, so it
+  // only keeps asking while that writing is still untouched: once a line has changed,
+  // the reader is writing here rather than somewhere the caret may have slipped to.
+  useEditorCaret(boxRef, paneRef, {
+    openedOn: annotation.id,
+    untouched: !saving && draft === annotation.text,
+  });
 
   /** Write the draft, unless there is nothing to write or nothing changed. */
   const commit = useCallback(() => {

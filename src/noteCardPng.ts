@@ -41,8 +41,10 @@ import { inlineNoteImages } from "./markdown/noteImages";
 import { PICTURE_DENSITY, pictureDensity } from "./noteCardDensity";
 import { katexCssForPicture } from "./noteCardKatex";
 import { buildNoteCard, NOTE_CARD_WIDTH } from "./notesHtml";
+import { noteReferenceIds } from "./noteReference";
 import { getPreviewDocument, renderStripBand } from "./notesPreview";
 import { paintHighlightsOnPage, parseHighlights } from "./stripHighlight";
+import type { PDFDocumentProxy } from "pdfjs-dist";
 import type { Annotation, Note } from "./types/dto";
 
 /**
@@ -130,7 +132,7 @@ async function paintCard(request: NoteCardPngRequest): Promise<Blob | null> {
   const card = buildNoteCard({
     strip: request.strip,
     documentName: request.documentName,
-    picture: await paintBand(request),
+    pictures: await paintBands(request),
     notes: request.notes,
     annotations: request.annotations,
   });
@@ -171,7 +173,71 @@ async function paintCard(request: NoteCardPngRequest): Promise<Blob | null> {
 }
 
 /**
- * The strip's band, with its marks, as a PNG data URL.
+ * How many bands one picture may paint.
+ *
+ * A note can point at other notes, and those at more; a note that points at a dozen
+ * is a hub, and painting every page it names would take that many page renders for
+ * one copy. Past this the rest of the references are drawn as text, which is what a
+ * reference into another document looks like too.
+ */
+const MAX_BANDS = 10;
+
+/**
+ * The bands the picture needs, with their marks, as PNG data URLs by strip id.
+ *
+ * The note's own band comes first, then the bands of the notes it points at: a
+ * nested note is drawn as a card with its page under it (`nestedNoteHtml`), and
+ * without these the picture of a note is a note whose references are text-only —
+ * which is what the first version of this module produced.
+ *
+ * Only ids this document holds can be painted (a `[note:<id>]` may name a note in
+ * another PDF, which nothing here can reach), and a note already painted is not
+ * painted twice, so a pair of notes that point at each other stops.
+ *
+ * A band that cannot be painted is left out: a document that has moved has no page
+ * to render, and the card is still its words.
+ */
+async function paintBands(request: NoteCardPngRequest): Promise<Map<number, string>> {
+  const byId = new Map(request.notes.map((note) => [note.id, note]));
+  const bands = new Map<number, string>();
+  const queue: Note[] = [request.strip];
+  const seen = new Set<number>();
+
+  // A document that has moved has nothing to paint, and the card is still its words.
+  // Opened once, outside the loop, so that is one line in the console rather than
+  // one per band.
+  let pdf: PDFDocumentProxy;
+  try {
+    pdf = await getPreviewDocument(request.filePath);
+  } catch (cause) {
+    console.warn("note card: the page picture could not be painted", cause);
+    return bands;
+  }
+
+  while (queue.length > 0 && bands.size < MAX_BANDS) {
+    const note = queue.shift() as Note;
+    if (seen.has(note.id)) continue;
+    seen.add(note.id);
+
+    try {
+      bands.set(note.id, await paintBand(pdf, note));
+    } catch (cause) {
+      // One band that cannot be rendered is not the copy's failure: that card is
+      // drawn without its page, and the next reference may still paint.
+      console.warn("note card: the page picture could not be painted", cause);
+    }
+
+    for (const id of noteReferenceIds(note.remark)) {
+      const target = byId.get(id);
+      if (target) queue.push(target);
+    }
+  }
+
+  return bands;
+}
+
+/**
+ * One strip's band, with its marks, as a PNG data URL.
  *
  * The same picture the export paints, and a little wider than the box it lands in
  * (the card's padding and border come out of that width), so the card carries the
@@ -179,31 +245,15 @@ async function paintCard(request: NoteCardPngRequest): Promise<Blob | null> {
  * it. The pins' *writings* are not painted here: they are markdown, and a canvas
  * cannot render them — the card draws them as HTML over the picture, exactly as the
  * export does.
- *
- * A document that has moved has no band to paint. That is not a failure of the copy:
- * the card is still its words (`buildNoteCard`), so this answers null.
  */
-async function paintBand(request: NoteCardPngRequest): Promise<string | null> {
-  try {
-    const pdf = await getPreviewDocument(request.filePath);
-    const canvas = document.createElement("canvas");
-    await renderStripBand(canvas, pdf, request.strip, NOTE_CARD_WIDTH * PICTURE_DENSITY).promise;
-    paintHighlightsOnPage(canvas, parseHighlights(request.strip.highlights), request.strip);
-    paintAnnotationsOnPage(
-      canvas,
-      parseStripAnnotations(request.strip.annotations),
-      request.strip,
-      { writing: false },
-    );
-    return canvas.toDataURL("image/png");
-  } catch (cause) {
-    // A document that has moved is the expected case and the card is still worth
-    // copying, so the copy goes on — but the cause is kept: "no picture" from a
-    // moved file and "no picture" from a broken render should not look the same to
-    // whoever reads the console next.
-    console.warn("note card: the page picture could not be painted", cause);
-    return null;
-  }
+async function paintBand(pdf: PDFDocumentProxy, strip: Note): Promise<string> {
+  const canvas = document.createElement("canvas");
+  await renderStripBand(canvas, pdf, strip, NOTE_CARD_WIDTH * PICTURE_DENSITY).promise;
+  paintHighlightsOnPage(canvas, parseHighlights(strip.highlights), strip);
+  paintAnnotationsOnPage(canvas, parseStripAnnotations(strip.annotations), strip, {
+    writing: false,
+  });
+  return canvas.toDataURL("image/png");
 }
 
 /**

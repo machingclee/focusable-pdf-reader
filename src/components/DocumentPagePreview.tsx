@@ -356,7 +356,6 @@ export function DocumentPagePreview({ filePath, x, y }: DocumentPagePreviewProps
           <button
             type="button"
             className="notes-doc-preview-step"
-            title="Previous page"
             aria-label="Previous page"
             aria-disabled={pageNumber <= 1}
             onClick={() => turnTo(pageNumber - 1)}
@@ -369,7 +368,6 @@ export function DocumentPagePreview({ filePath, x, y }: DocumentPagePreviewProps
           <button
             type="button"
             className="notes-doc-preview-step"
-            title="Next page"
             aria-label="Next page"
             aria-disabled={pageCount === 0 || pageNumber >= pageCount}
             onClick={() => turnTo(pageNumber + 1)}
@@ -549,7 +547,6 @@ function PageLibrary({
           className="notes-doc-preview-page"
           aria-current={page === pageNumber}
           aria-label={`Page ${page}`}
-          title={`Page ${page}`}
           onClick={() => onPick(page)}
         >
           <PagePreview pdf={pdf} pageNumber={page} />

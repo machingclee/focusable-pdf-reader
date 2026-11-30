@@ -19,7 +19,7 @@ do not "tidy" those):
 | `src/components/StripContextMenu.tsx` | `onCopyImage` prop; **"Copy as PNG"** item immediately below "Copy as reference" (same group, above the first separator) |
 | `src/components/StripList.tsx` | `copyImage()` — closes the menu, in-flight guard, "Painting…" then result status |
 | `src/notesHtml.ts` | `NOTE_CARD_WIDTH`, `NoteCardInput`/`NoteCard`, **`buildNoteCard()`** (reuses the export's `stripCard`), `NOTE_CARD_CSS`, `notePalette(root)` refactor |
-| `src/noteCardPng.ts` | **new** — the whole paint pipeline: band, markup, staging, `toSvg`, raster, PNG, clipboard |
+| `src/noteCardPng.ts` | **new** — the whole paint pipeline: bands (this note's and its references'), markup, staging, `toSvg`, raster, PNG, clipboard |
 | `src/noteCardKatex.ts` | **new** — KaTeX's sheet with woff2 faces inlined as data URLs |
 | `src/noteCardDensity.ts` | **new** — `pictureDensity()`: 2× until the canvas ceiling, then down to 1× |
 | `src-tauri/src/lib.rs` | **new command** `write_clipboard_image(request)` — the PNG arrives as the request's raw body, `decode_note_picture()` turns it into RGBA, `arboard` writes the clipboard; two unit tests |
@@ -101,7 +101,15 @@ raw RGBA (a card is megabytes of pixels).
   yellow strokes *and* the pins' blue writings over it, the note's markdown, nested note cards
   (CJK included), the annotation cards with real KaTeX glyphs, and the page/saved line.
   Timings from the paint's own trace: band 260 ms, stage 200 ms, `toSvg` 150 ms, raster 1.0–1.4 s
-  (three passes), invoke+decode ~100 ms — about 2 s for a card.
+  (three passes), invoke+decode ~100 ms — about 2 s for a card, and ~3 s for one whose note points
+  at two more (each nested band is a page render of its own).
+- **Nested notes carry their own band.** A note that points at other notes is drawn as cards inside
+  the card, and each of those is a page with its note under it. The first version painted only the
+  outer strip, so the notes inside came out as text in a box — caught by looking at a real copy.
+  `paintBands()` now walks `[note:<id>]` from the copied note through the document's strips (each
+  painted with its highlights and pins, up to `MAX_BANDS` of them), and `buildNoteCard` takes the
+  pictures as a map rather than one. Verified on the same card: both nested bands, with their
+  yellow strokes, now sit above their nested notes.
 
 ### The two runtime defects the run found
 
@@ -154,6 +162,8 @@ still needs step 4** — the resolved manifests are generated at build time.
 - [x] **Prove the clipboard path in the app** — done on macOS: the PNG is on the clipboard and
       looks right (§4). One note with math and one with a picture were both in the card copied;
       a third (pasted-image-only) note was not tried.
+- [x] **Nested notes draw their own bands** (`paintBands`), verified on a card with two
+      `[note:<id>]` references (§4).
 - [x] `bun.lock` picked up `html-to-image` (it now matches `package.json`).
 - [ ] **Windows** — the full checklist is §9 of this document; nothing else is pending there.
 - [ ] **Packaged build** — also §9: it is the same run, because the packaged app is what a
@@ -301,6 +311,7 @@ This is the run that proves two things the dev server hides:
 | "could not open the clipboard" / "could not put the picture on the clipboard" | another app holds the clipboard open — retry |
 | "the picture painter could not be loaded — reload the window" | the lazy chunk did not load (a dev server that went away) |
 | copy finishes but the band is missing | pdf.js render failed; `console.warn("note card: the page picture could not be painted", cause)` has the reason |
+| the outer band is there but a nested note has none | that note is not in this document's list (a reference into another PDF never gets one), or the card was copied before `paintBands()`; past `MAX_BANDS` references the rest are text-only |
 | math in a fallback face | the KaTeX font fetch is blocked or the URLs are wrong for the packaged origin |
 | black background in Paint | the canvas lost `alpha: false` / the white fill |
 | "it took longer than 20s" | the paint stalled; the band render and any surviving fetches keep running (see §7) |

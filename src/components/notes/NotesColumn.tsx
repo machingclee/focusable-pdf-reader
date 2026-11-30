@@ -101,7 +101,14 @@ export function NotesColumn({
       // The column is about the document on screen, so a card's page picture takes
       // the reader there — the opener shows it here because this window has that
       // PDF, and opens a window when a note somehow belongs to another one.
-      onOpenStrip={(strip) => openNote(path, strip)}
+      //
+      // `placeCard: false` because this is the card's *own* picture: it is on screen,
+      // with the pointer still on it, so the list has nothing to reveal and must not
+      // scroll itself to put the pressed card a fifth of the way down. The page still
+      // moves onto the strip — that is what the press asked for. A press that lands in
+      // a window of its own keeps the placement, because an opened window has no place
+      // of its own to keep.
+      onOpenStrip={(strip) => openNote(path, strip, { placeCard: false })}
       onRevealNote={revealNote}
       onRevealAnnotation={revealAnnotation}
       onStatus={(message) => dispatch(toastShown(message))}
