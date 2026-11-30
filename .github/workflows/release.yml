@@ -50,7 +50,7 @@ jobs:
 
     steps:
       - name: Check out the tagged commit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Assert the runner is Apple Silicon
         run: |
@@ -81,7 +81,7 @@ jobs:
 
       # Failing here costs a second; failing at the end costs the whole build
       # and leaves a published Release with a cask pointing at the old version.
-      - name: Check the tap token is configured
+      - name: Check the tap token works
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
@@ -91,8 +91,38 @@ jobs:
             exit 1
           fi
 
+          # An unset secret is only one of the ways this goes wrong. A revoked,
+          # expired or un-scoped token is not noticed until actions/checkout
+          # reads it, which is after the build: v1.0.0 spent seven minutes
+          # building and then died on "Bad credentials". So use the token now,
+          # against the API, and fail on what it actually cannot do.
+          code="$(curl -sS -o "$RUNNER_TEMP/tap-repo.json" -w '%{http_code}' \
+            -H "Authorization: Bearer ${TAP_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${TAP_REPO}")"
+          case "$code" in
+            200) ;;
+            401)
+              echo "::error::HOMEBREW_TAP_TOKEN was rejected with HTTP 401 (bad credentials). The token is invalid, expired or revoked — generate a new one and update the secret."
+              exit 1
+              ;;
+            404)
+              echo "::error::HOMEBREW_TAP_TOKEN cannot see ${TAP_REPO} (HTTP 404). A fine-grained token must name that repository under 'Only select repositories'."
+              exit 1
+              ;;
+            *)
+              echo "::error::unexpected HTTP ${code} while checking ${TAP_REPO} with HOMEBREW_TAP_TOKEN"
+              exit 1
+              ;;
+          esac
+          if ! grep -q '"push": *true' "$RUNNER_TEMP/tap-repo.json"; then
+            echo "::error::HOMEBREW_TAP_TOKEN can reach ${TAP_REPO} but cannot push to it. Grant Contents: Read and write (fine-grained token) or the repo scope (classic token)."
+            exit 1
+          fi
+          echo "token can push to ${TAP_REPO}"
+
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -250,7 +280,7 @@ jobs:
       # Casks/<token>.rb in this repo is the source of truth; the tap gets a
       # copy with the released version and the checksum of the dmg just built.
       - name: Check out the tap
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ${{ env.TAP_REPO }}
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
