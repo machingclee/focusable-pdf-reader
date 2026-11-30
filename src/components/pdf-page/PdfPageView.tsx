@@ -109,11 +109,12 @@ export const PdfPageView = memo(function PdfPageView({
   /**
    * This page is still close enough to the reader to keep what it has painted.
    *
-   * Past this window the page is given back — canvas to zero, layers emptied — because
-   * a bitmap is ~8MB and a long document read to the end would otherwise hold one for
-   * every page it ever showed (measured: 1.2GB at page 40 of 382, and at that point
-   * the webview can no longer paint the tiles a scroll asks for, which is the page
-   * area tearing apart under the reader rather than a page that is merely late).
+   * Past this window the page is given back: the canvas goes to zero (a bitmap is ~5MB
+   * at 100% on retina), the two layers are emptied, and pdf.js's per-page cache is
+   * dropped with them. A long document read to the end would otherwise hold all of that
+   * for every page it ever showed — which is not merely a number: at ~1.2GB the webview
+   * stops being able to paint the tiles a scroll asks for, and the page area tears open
+   * onto the stage under the reader's eyes.
    */
   retain?: boolean;
   hits: Array<{ index: number; boxes: SearchBox[] }>;

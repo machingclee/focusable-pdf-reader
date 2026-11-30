@@ -10,14 +10,15 @@
  * bitmap is already there by the time the column brings the page up, and the scroll
  * has nothing left to draw. That is `RENDER_AHEAD_PAGES`.
  *
- * **Keeping is a cost the reader pays for every page they have ever seen.** A bitmap
- * is ~8MB at 100% on a retina screen, and a text layer is thousands of spans; a
- * document of 382 pages read to page 40 measured 1.2GB in the webview. Under that
- * pressure the webview stops being able to paint the tile a scroll is asking for, and
- * what comes back is not a blank sheet but the *stage* showing through where a page
+ * **Keeping is a cost the reader pays for every page they have ever seen.** A bitmap is
+ * ~5MB at 100% on a retina screen, a text layer is thousands of spans, and pdf.js keeps
+ * each drawn page's operator list and decoded images until it is told to let go; a
+ * document of 382 pages read past page 40 measured over a gigabyte in the webview. Under
+ * that pressure the webview stops being able to paint the tile a scroll is asking for,
+ * and what comes back is not a blank sheet but the *stage* showing through where a page
  * should be — the page area tearing apart mid-flick. So the pages that fall behind are
- * given up: their canvas goes back to zero and their layers are emptied, and the page
- * becomes what it was before it was ever reached. That is `RETAIN_PAGES`.
+ * given up: canvas to zero, layers emptied, pdf.js's cache dropped, and the page becomes
+ * what it was before it was ever reached. That is `RETAIN_PAGES`.
  *
  * The two reaches are deliberately far apart. Keeping is what makes a return cheap,
  * so a page is not dropped the moment it leaves the paint window — the reader who

@@ -312,3 +312,51 @@ the first thing to fix.
 | `src/components/pdf-page/useScrollAnchor.ts` | holds the reader's place; writes `--pan-x/--pan-y` |
 | `src/App.css` | the paint path: `.pages`, `.page-shell`, `.page-highlights`, `.scroller` |
 | `tests/pageLookahead.test.ts`, `tests/pagesColumnProps.test.tsx` | the windowing policy |
+
+---
+
+## 14. Resolution (what shipped, and what the measurements said)
+
+Implemented on branch `fix/scroll-tearing`, in the order the plan set, each one a commit of
+its own. Numbers are the dev build on the 382-page document (Two Pages, 78%, DPR 2), taken
+with `scripts/webkit-rss.py`.
+
+| # | Change | Commit |
+| --- | --- | --- |
+| A | dev switchboard, probe/jank meter, `scripts/webkit-rss.py` | `fc69285` |
+| C1 | the temporary canvas is zeroed in `finally`, and skipped entirely for a first paint (drawn in place, hidden by `data-painting` until pdf.js has filled the sheet) | `b64060c` |
+| C2 | `pdfPage.cleanup()` when a page is given back — pdf.js's per-page operator list and decoded images | `f8ea7ff` |
+| C3 | `src/renderScheduler.ts`: one canvas render at a time, far work on scroll-idle, near work first, layers never beside a canvas; plus the band scan in `useScrollerPlace` | `31dcffa` |
+| C4 | `.pages` is a composited layer only while it is offset (`data-panned`, 2D `translate`) | `db13555` |
+| C5 | the multiply group is worn only by pages that have marks, or while the pen is down | `61080dc` |
+| C8 | a thumbnail's bitmap is given back when it leaves the rail | `06c63de` |
+
+**Tear.** Five aggressive jumps of 26–38 pages each, screenshotted about a second after the
+jump, showed a fully painted page area every time — no stage-coloured hole. Honest limit:
+a screenshot cannot catch a tear shorter than the capture latency, and the A6 frame score
+was not run. The tear is a subjective call that needs the reader's own flick.
+
+**Memory.** Before (retention only): 822 MB at a fresh load restored to page 97, +19 MB over
+a 42-page scroll. After: 1210 MB at a fresh load restored to page 73, then **905 MB** after
+two flicks totalling ~76 pages — the footprint *falls* while reading forward now, because
+the pages left behind give their canvas, their text layer and their pdf.js cache back.
+GPU: 48 → 94 MB.
+
+**What is still big, and where it comes from.** The fixed cost at load is ~1.2 GB, and it is
+not the canvases: ~35 live pages are ~170 MB. The loader extracts text content for **every**
+page up front (`src/pdf.ts:118-141`) and keeps the pdf.js items in `LoadedPage.textContent`
+for the whole session, only to build the text index (`text`) and the text layer. Keeping the
+index and re-deriving `textContent` per page (pdf.js will re-send it, and cleanup already
+drops the cache) is the obvious next reduction, and it is not in this plan.
+
+**Not done, and why.** C6 (cheaper page shadow) and C7 (`content-visibility: auto`) are both
+visual decisions or need the annotation-clipping check the plan lists, so neither was
+applied blind; `cv-auto` is available as a dev switch to try them on the real document. C9
+(virtualization) is the fallback if the tear survives this round.
+
+**How to re-run the experiments.** `localStorage.pdfPerf = "probe hud"` (then reload) prints
+and draws what the column holds; add `no-pan-layer`, `no-blend`, `no-shadow`, `no-isolation`,
+`cv-auto`, `no-textlayer`, `no-lookahead`, `render-parallel` or `freeze-render` to change one
+candidate at a time. `freeze-render` is the discriminating one: with every render frozen,
+scrolling over pages that are already painted tears only if the cause is painting rather
+than the main thread.
