@@ -893,15 +893,24 @@ button:disabled {
   gap: 18px;
   width: max-content;
   min-width: 100%;
-  /* A zoom holds the word under the pointer still, and the scroller cannot always
-     do it: a sheet smaller than the page area has no scrollable overflow, and the
-     first page has nothing above it to scroll to. The viewer writes what the
-     scroller could not do here, as `zoomPan` splits it, and `translate3d` keeps it
-     out of the layout — the offsets stay the truth, and the whole column, pages
-     and every layer on them, rides on the reader's own offset.
-     `0px` is the resting value, which is where `Fit`, a jump or another document
-     puts it back. */
-  transform: translate3d(var(--pan-x, 0px), var(--pan-y, 0px), 0);
+  /* No transform at rest, and that is the point: a transformed element becomes a
+     composited layer of its own, and this one is the *whole document* — 382 pages,
+     a few hundred thousand pixels tall. WebKit then keeps that layer's tiles instead
+     of the scroller's, and in a flick it cannot rasterize one before the reader is
+     looking at where it should be: the page area tears open onto the stage and fills
+     in behind the scroll. Painted into the scroller's own tiles instead, the column
+     gets the look-ahead every other piece of scrolled content gets.
+
+     The offset is still needed sometimes — a zoom holds the word under the pointer
+     still and the scroller cannot always do it, because a sheet smaller than the page
+     area has no scrollable overflow and the first page has nothing above it to scroll
+     to. The viewer writes what the scroller could not do as `--pan-x` / `--pan-y`
+     (`zoomPan` splits it) and marks the column `data-panned` while it is non-zero;
+     `translate` — 2D, so WebKit does not composite it — keeps it out of the layout,
+     and the offsets stay the truth. A fold hands it back and the attribute goes. */
+}
+.pages[data-panned] {
+  transform: translate(var(--pan-x, 0px), var(--pan-y, 0px));
 }
 
 /* Single Page: the wrapper is not a box, so each page is a column item and the
