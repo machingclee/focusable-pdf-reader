@@ -979,6 +979,15 @@ button:disabled {
   z-index: 0;
 }
 
+/* A canvas being painted in place (a page that had no bitmap to protect, see
+   `renderPageToCanvas`) is hidden until pdf.js has filled the sheet. Assigning
+   `canvas.width` empties it, and an empty surface at `alpha: false` is black —
+   so without this the first paint of every page would flash black for a frame
+   instead of showing the paper that is already there. */
+canvas[data-painting] {
+  visibility: hidden;
+}
+
 .textLayer {
   position: absolute;
   inset: 0;

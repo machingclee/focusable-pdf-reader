@@ -277,6 +277,8 @@ export function renderPageToCanvas(
 ): { cancel: () => void } {
   let cancelled = false;
   let task: RenderTask | null = null;
+  /** The off-screen buffer, when the page had a bitmap worth protecting. */
+  let scratch: HTMLCanvasElement | null = null;
 
   const previous = pageLocks.get(pdfPage) ?? Promise.resolve();
   let releaseLock = () => {};
@@ -295,13 +297,47 @@ export function renderPageToCanvas(
       const width = Math.max(1, Math.floor(viewport.width));
       const height = Math.max(1, Math.floor(viewport.height));
 
-      /* Paint into a canvas of its own, then hand the finished bitmap over in one
-         step. Assigning `canvas.width` clears the visible canvas, so rendering in
-         place empties the page for as long as pdf.js takes — and with `alpha:
-         false` the empty surface is black, so every zoom step flashed the pages
-         black. `renderZoom` is debounced, so this costs one extra buffer per
-         settled zoom rather than one per frame. */
-      const scratch = document.createElement("canvas");
+      /* Two kinds of paint, told apart by whether the page already holds a bitmap.
+         `data-painted` is written below and the release path zeroes the canvas, so a
+         released page counts as fresh again — the marker never has to be cleared. */
+
+      /* A page with no bitmap has nothing to protect: it is paper now, and a paint that
+         lands in it can only ever be an improvement. So the cheap path draws straight
+         into the visible canvas — no second buffer, and no copy of a whole page bitmap —
+         and hides it until the first slice of the render has filled the sheet, because
+         assigning `canvas.width` empties the canvas and `alpha: false` makes an empty
+         surface black. The hide is one frame of paper, which is what was there anyway.
+         This halves the allocation per page during a scroll: the pages the reader is
+         moving into are all fresh ones. */
+      if (canvas.width <= 1 || canvas.dataset.painted !== "1") {
+        canvas.width = width;
+        canvas.height = height;
+        canvas.dataset.painting = "";
+        const context = canvas.getContext("2d", { alpha: false });
+        if (!context) return;
+        try {
+          task = pdfPage.render({ canvasContext: context, canvas, viewport });
+          await task.promise;
+          if (cancelled) return;
+          canvas.dataset.painted = "1";
+        } finally {
+          delete canvas.dataset.painting;
+        }
+        return;
+      }
+
+      /* A repaint — a settled zoom, or a page handed back and wanted again — must not
+         show the reader a half-drawn sheet, and pdf.js has no way to swap a bitmap in.
+         So this paints into a canvas of its own and hands the finished bitmap over in
+         one step: assigning `canvas.width` clears the visible canvas, so rendering in
+         place would empty the page for as long as pdf.js takes, and with `alpha: false`
+         the empty surface is black — every zoom step used to flash the pages black.
+         `renderZoom` is debounced, so this costs one buffer per settled zoom.
+
+         The buffer is given back in `finally`, on every path including cancellation:
+         a full page bitmap is ~5 MB at 100% on a retina screen, and left to the garbage
+         collector it is still resident the next time the reader scrolls. */
+      scratch = document.createElement("canvas");
       scratch.width = width;
       scratch.height = height;
       const context = scratch.getContext("2d", { alpha: false });
@@ -318,6 +354,7 @@ export function renderPageToCanvas(
       canvas.width = width;
       canvas.height = height;
       canvas.getContext("2d", { alpha: false })?.drawImage(scratch, 0, 0);
+      canvas.dataset.painted = "1";
     })
     .catch((cause: unknown) => {
       if (!isCancelledRender(cause)) {
@@ -325,6 +362,12 @@ export function renderPageToCanvas(
       }
     })
     .finally(() => {
+      if (scratch) {
+        // A canvas gives its memory back when it is resized, and only then.
+        scratch.width = 0;
+        scratch.height = 0;
+        scratch = null;
+      }
       releaseLock();
     });
 
