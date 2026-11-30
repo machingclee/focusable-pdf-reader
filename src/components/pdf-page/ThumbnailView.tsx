@@ -6,9 +6,18 @@
  * rail's width rather than at the reader's zoom, so a zoom tick never touches
  * the rail. Only the page the counter names scrolls the rail — an automatic
  * scroll on every thumb the reader passes would fight them for the scrollbar.
+ *
+ * The bitmap is also *given back* when the thumb leaves, the same way a page is:
+ * a thumb is small, but a 382-page rail is 382 of them, and the rail scrolls
+ * with the reader for as long as the document is open. Coming back repaints;
+ * the band is wide enough (1200px, some eight thumbs) that a scroll has to mean
+ * to leave it.
  */
 import { memo, useEffect, useRef, useState } from "react";
 import { renderPageToCanvas, type LoadedPage } from "../../pdf";
+
+/** How far outside the rail a thumb is painted, and how far it keeps its bitmap. */
+const THUMB_BAND = "1200px 0px";
 
 export const ThumbnailView = memo(function ThumbnailView({
   page,
@@ -27,6 +36,8 @@ export const ThumbnailView = memo(function ThumbnailView({
   const buttonRef = useRef<HTMLButtonElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [shouldRender, setShouldRender] = useState(false);
+  /** In the band around the rail, two-way: it paints on the way in, releases on the way out. */
+  const [near, setNear] = useState(false);
   const scale = width / page.width;
   const cssHeight = page.height * scale;
 
@@ -35,14 +46,21 @@ export const ThumbnailView = memo(function ThumbnailView({
     if (!node) return;
     const root = node.closest(".thumbs");
     const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (entry?.isIntersecting) setShouldRender(true);
-      },
-      { root: root instanceof Element ? root : null, rootMargin: "480px 0px" },
+      ([entry]) => setNear(entry?.isIntersecting ?? false),
+      { root: root instanceof Element ? root : null, rootMargin: THUMB_BAND },
     );
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
+
+  useEffect(() => {
+    if (near) setShouldRender(true);
+  }, [near]);
+
+  useEffect(() => {
+    if (near) return;
+    setShouldRender(false);
+  }, [near]);
 
   useEffect(() => {
     if (!shouldRender) return;
@@ -51,6 +69,19 @@ export const ThumbnailView = memo(function ThumbnailView({
     const task = renderPageToCanvas(page.pdfPage, canvas, scale);
     return () => task.cancel();
   }, [page, scale, shouldRender]);
+
+  /* The give-back: a canvas holds its bitmap until it is resized, so the thumb goes to
+     nothing. Left out of `cleanup()` on purpose — the page's pdf.js cache is shared with
+     the viewer, and a thumb leaving the rail is no reason to drop it under the reader. */
+  useEffect(() => {
+    if (shouldRender) return;
+    const canvas = canvasRef.current;
+    if (canvas && (canvas.width !== 0 || canvas.height !== 0)) {
+      canvas.width = 0;
+      canvas.height = 0;
+      delete canvas.dataset.painted;
+    }
+  }, [shouldRender]);
 
   useEffect(() => {
     if (!lead) return;
