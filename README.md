@@ -13,6 +13,36 @@ Read the article for what the app does — the focus-mode reading strip, highlig
 
 [PDF Reader: Focus Mode Reading and Study Notes Taking](https://www.machingclee.com/portfolio/PDF-Reader:-Focus-Mode-Reading-and-Study-Notes-Taking)
 
+## Install
+
+macOS on Apple Silicon, with [Homebrew](https://brew.sh):
+
+```bash
+brew install --cask machingclee/tap/pdf-focus-viewer
+```
+
+The cask lives in [machingclee/homebrew-tap](https://github.com/machingclee/homebrew-tap) and points at the `.dmg` on this repository's [releases](https://github.com/machingclee/focusable-pdf-reader/releases). Nothing in the tap is hand-edited: [release.yml](.github/workflows/release.yml) builds the `.app` on every `v*` tag, ad-hoc signs it, packages the `.dmg`, publishes the release, and pushes the new `version` and `sha256` to the tap, using [Casks/pdf-focus-viewer.rb](Casks/pdf-focus-viewer.rb) here as the source of truth.
+
+The full `owner/tap/token` name is not just shorthand for `brew tap` followed by `brew install`: Homebrew 6 and later only auto-trusts a cask that was named in full, and a bare token from a third-party tap has to be trusted first.
+
+Only the `aarch64` dmg exists. Its backend sidecar is cross-compiled with `bun build --compile --target=bun-darwin-arm64` and embedded in the bundle (`bundle.externalBin` in [tauri.conf.json](src-tauri/tauri.conf.json)), so there is no Intel artifact to install. Upgrade with `brew upgrade --cask pdf-focus-viewer`.
+
+### Gatekeeper
+
+Two separate checks stand between the download and a running app, and the app has no paid Apple Developer account behind it for either.
+
+**The signature is ad-hoc, deliberately.** A completely unsigned arm64 binary is killed by the kernel before it can draw a dialog, so `codesign --force --deep --sign -` gives the bundle — and the `pdf-backend` sidecar inside it — a valid ad-hoc signature. That is what the kernel checks.
+
+**Gatekeeper still refuses the first launch.** Homebrew applies macOS's quarantine attribute to what it downloads, and an app carrying it without a notarization ticket is reported as damaged, or as not verifiable. Clear the attribute once:
+
+```bash
+xattr -cr "/Applications/PDF Focus Viewer.app"
+```
+
+or launch the app, let Gatekeeper block it, and allow it under System Settings → Privacy & Security → Open Anyway. Clearing quarantine does not touch the signature, so there is nothing else to disable.
+
+`brew install --cask --no-quarantine` used to fold this into the install. Homebrew hid that flag in 4.6.19 and removed it in 6.0.14, so on current Homebrew it is an invalid option — the attribute is cleared after installing instead.
+
 ## Window chrome
 
 There is no native title bar on either platform; the same 34px strip at the top of the window ([TitleBar.tsx](src/components/TitleBar.tsx)) is the app's only bar, and dragging it moves the window.
@@ -65,7 +95,7 @@ yarn bundle:win --bundles nsis   # skip the MSI (no WiX, faster)
 
 Outputs land in `src-tauri/target/release/bundle/nsis/` and `.../msi/`.
 
-Local builds are ad-hoc signed, which is enough to run the app on this machine. Signing and notarization are necessary only to hand the `.dmg` to someone else.
+A local build is only *linker*-signed: the signature rustc leaves behind, with `Info.plist` unbound, which runs on this machine but fails `codesign --verify` ("code has no resources but signature indicates they must be present"). [release.yml](.github/workflows/release.yml) re-signs the bundle ad-hoc with `codesign --force --deep --sign -` before packaging, so the shipped `.dmg` carries a signature that verifies. Notarization is the piece still missing, and it needs a paid Apple Developer account — see [Install](#install) for what that costs the person running the app.
 
 ## Shortcuts
 
