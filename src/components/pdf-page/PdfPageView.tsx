@@ -428,8 +428,19 @@ export const PdfPageView = memo(function PdfPageView({
       {/* One multiply group for every mark on this page, saved or still being
           drawn. The shapes are one yellow, so a crossing stays that yellow, and
           the group multiplies it into the paper. The same list is what the
-          note preview paints. */}
-      <div className="page-highlights" aria-hidden>
+          note preview paints.
+
+          The group is only worn when it has something to blend — a saved mark, or the
+          pen being down (a stroke being drawn is not in `marks` until it is saved, and
+          its draft shows inside this group). A blend mode costs the page its own
+          composition pass on every tile a scroll rasterizes, and a page with no marks
+          would be blending an empty group, which is the same pixels as no group at all. */}
+      <div
+        className={
+          highlightMarks.length > 0 || highlighting ? "page-highlights is-blending" : "page-highlights"
+        }
+        aria-hidden
+      >
         {highlightMarks.map((mark) => (
           <div
             key={mark.key}

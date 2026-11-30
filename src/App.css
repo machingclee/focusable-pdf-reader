@@ -1157,12 +1157,22 @@ canvas[data-painting] {
 /* Saved highlights, and the stroke still being drawn, in one group. The
    rectangles are one opaque yellow; the group multiplies that into the page,
    so a crossing is the same colour as a single stroke. Positions are PDF
-   points, scaled by the page's zoom the same way a search hit is. */
+   points, scaled by the page's zoom the same way a search hit is.
+
+   Only a page that has something to blend wears the blend mode. A blend mode
+   makes the page an isolated group the compositor has to compose with its own
+   backdrop, and a page with no marks has an empty group: multiplying nothing
+   into nothing is what leaving the group out already gives. Most pages of most
+   documents have no marks, and every one of them used to pay for the group on
+   every tile the scroll rasterized. */
 .page-highlights {
   position: absolute;
   inset: 0;
   z-index: 1;
   pointer-events: none;
+}
+
+.page-highlights.is-blending {
   mix-blend-mode: multiply;
 }
 
