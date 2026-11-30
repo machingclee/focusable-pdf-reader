@@ -1,6 +1,6 @@
 [package]
 name = "tauri-pdf-focus-viewer"
-version = "1.0.0"
+version = "1.0.1"
 description = "A Mac-friendly PDF viewer with a focus-mode reading strip"
 authors = ["machingclee"]
 edition = "2021"
