@@ -7043,3 +7043,30 @@ body.is-resizing-note * {
 .ann-ref-line.is-error {
   color: var(--note-ref-warning);
 }
+
+/* Dev-only switches for the scroll-tearing investigation, read from
+   `localStorage.pdfPerf` before the first paint (see `src/perfFlags.ts`). In a
+   production bundle `data-perf` is never written, so none of this can match.
+
+   Each one turns off a single candidate cost so that a flick can say which of
+   them the tear belongs to. They are deliberately the brute-force version — this
+   is an instrument, not a design — and every fix that ships replaces its rule. */
+html[data-perf~="no-pan-layer"] .pages {
+  transform: none;
+}
+html[data-perf~="no-blend"] .page-highlights {
+  mix-blend-mode: normal;
+}
+html[data-perf~="no-shadow"] .page-shell,
+html[data-perf~="no-shadow"] .pages.is-spread .page-spread > .page-shell + .page-shell {
+  box-shadow: none;
+}
+html[data-perf~="no-isolation"] .page-shell {
+  isolation: auto;
+}
+html[data-perf~="cv-auto"] .page-shell {
+  content-visibility: auto;
+}
+html[data-perf~="no-textlayer"] .textLayer {
+  display: none;
+}
