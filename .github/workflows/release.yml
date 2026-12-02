@@ -290,8 +290,16 @@ jobs:
         run: |
           set -euo pipefail
           version="${{ steps.version.outputs.value }}"
-          sha="${{ steps.package.outputs.sha }}"
+          sha="${{ steps.package.outputs.sha256 }}"
           cask="tap/Casks/${CASK_TOKEN}.rb"
+
+          # The package step records the checksum as the output `sha256`. An
+          # empty value still matches `grep -q`, so a missed output would ship
+          # `sha256 ""` and `brew install` would refuse the download.
+          if [ -z "$sha" ]; then
+            echo "::error::the dmg checksum is empty, so the cask would not be installable"
+            exit 1
+          fi
 
           mkdir -p tap/Casks
           cp "Casks/${CASK_TOKEN}.rb" "$cask"
@@ -331,5 +339,5 @@ jobs:
             echo '```'
             echo
             echo "- asset: \`${{ steps.package.outputs.dmg }}\`"
-            echo "- sha256: \`${{ steps.package.outputs.sha }}\`"
+            echo "- sha256: \`${{ steps.package.outputs.sha256 }}\`"
           } >> "$GITHUB_STEP_SUMMARY"
