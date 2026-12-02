@@ -45,6 +45,7 @@ import type { LoadedPdf } from "../../pdf";
 import type { RecentDoc } from "../../prefs";
 import type { StripPlacement } from "../../stripLine";
 import { restoreLanded, restoreReady, type RestoreArea } from "../../restoreScroll";
+import type { PdfScrollPlace } from "../../pdfScrollPlace";
 import { isTauri } from "../../windowBridge";
 
 /** How long a jump owns the page readout before the scroll listener takes over. */
@@ -75,8 +76,10 @@ const RESTORE_HOLD_MS = 1500;
 type HeldPlace = {
   pdf: LoadedPdf;
   page: number;
-  /** Where on the page a band stands, or null for "the top of the page". */
+  /** Where on the page a band stands, or null when the restore was not a band. */
   fracY: number | null;
+  /** How far into the page the window was, when the restore was a scroll place. */
+  scroll: PdfScrollPlace | null;
 };
 
 export type PlaceRestoreOptions = {
@@ -87,6 +90,8 @@ export type PlaceRestoreOptions = {
   /** The page an open asked for, and the strip it asked to stand on. */
   pendingPage: { current: number | null };
   pendingStrip: { current: { fracY: number } | null };
+  /** A line this window already left the file on. Null asks for the top of the page. */
+  pendingScroll: { current: PdfScrollPlace | null };
   /** Set when the open is still measuring (Fit): the restore waits for the zoom. */
   skipUntilZoom: { current: boolean };
   /** Re-run the restore when the viewer has settled at its zoom. */
@@ -102,6 +107,13 @@ export type PlaceRestoreOptions = {
   area: RestoreArea;
   /** Scroll a page's top into view, and report the offset that was asked for. */
   scrollToPage: (node: HTMLElement) => number | null;
+  /**
+   * Put a remembered line at the top of the window.
+   *
+   * `fracY` / `fracX` are fractions of the page, so the line is the same one
+   * after the open has fitted the page to the window.
+   */
+  scrollToPlace: (node: HTMLElement, place: PdfScrollPlace) => number | null;
   /** Stand the band on a fraction of a page, and report where it went. */
   alignStripUnderBand: (node: HTMLElement, fracY: number) => StripPlacement | null;
   /** Name the page the reader was put on, for the counter and the rail. */
@@ -131,11 +143,13 @@ export function usePlaceRestore({
   jumpingToPage,
   pendingPage,
   pendingStrip,
+  pendingScroll,
   skipUntilZoom,
   restoreTick,
   zoom,
   area,
   scrollToPage,
+  scrollToPlace,
   alignStripUnderBand,
   showPage,
   holdUntil,
@@ -183,7 +197,11 @@ export function usePlaceRestore({
      * anything yet, `none` means a later pass owns it (no document, or the fit zoom
      * has not landed).
      */
-    const place = (page: number, fracY: number | null): "done" | "wait" | "none" => {
+    const place = (
+      page: number,
+      fracY: number | null,
+      scroll: PdfScrollPlace | null,
+    ): "done" | "wait" | "none" => {
       if (!pdf || skipUntilZoom.current) return "none";
       const scroller = scrollerRef.current;
       if (!scroller) return "wait";
@@ -194,7 +212,14 @@ export function usePlaceRestore({
       if (!restoreReady(area, { height: node.getBoundingClientRect().height })) return "wait";
 
       const placement = fracY == null ? null : alignStripUnderBand(node, fracY);
-      const requested = fracY == null ? scrollToPage(node) : placement ? placement.scrollTop : null;
+      const requested =
+        fracY != null
+          ? placement
+            ? placement.scrollTop
+            : null
+          : scroll
+            ? scrollToPlace(node, scroll)
+            : scrollToPage(node);
       if (requested == null) return "wait";
       // The pages changed shape under the write, or the box was not the one the
       // offset was measured against: not a place yet.
@@ -227,10 +252,14 @@ export function usePlaceRestore({
       if (target == null) return false;
       if (!pdf || skipUntilZoom.current) return true;
       const fracY = pendingStrip.current?.fracY ?? null;
-      if (place(target, fracY) !== "done") return false;
+      // A band owns the place. A remembered line is used only when nothing asked
+      // to stand on a strip, and a first open of a file has neither.
+      const scroll = fracY == null ? pendingScroll.current : null;
+      if (place(target, fracY, scroll) !== "done") return false;
       pendingPage.current = null;
       pendingStrip.current = null;
-      heldPlace.current = { pdf, page: target, fracY };
+      pendingScroll.current = null;
+      heldPlace.current = { pdf, page: target, fracY, scroll };
       holdUntil.current = performance.now() + RESTORE_HOLD_MS;
       ownReadout(target);
       return true;
@@ -249,7 +278,7 @@ export function usePlaceRestore({
         heldPlace.current = null;
         return;
       }
-      place(held.page, held.fracY);
+      place(held.page, held.fracY, held.scroll);
     };
 
     if (pendingPage.current == null) {
@@ -282,9 +311,11 @@ export function usePlaceRestore({
     pdf,
     pendingPage,
     pendingStrip,
+    pendingScroll,
     restoreTick,
     scrollerRef,
     scrollToPage,
+    scrollToPlace,
     showPage,
     skipUntilZoom,
     zoom,

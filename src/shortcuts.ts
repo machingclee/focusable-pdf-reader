@@ -22,7 +22,7 @@ export type ShortcutKey = {
 /**
  * Which panel shortcut this keystroke is, or null.
  *
- * - ⌘B toggles the Pages rail.
+ * - ⌘B shows the documents column and the Pages rail together, or hides both.
  * - ⌘⌥B toggles the "Notes of this PDF" column.
  * - ⌘⌥⇧B shows those notes in a window of their own — the column's pop-out
  *   button by another route.

@@ -1,4 +1,5 @@
 import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
+import type { PdfScrollPlace } from "../../pdfScrollPlace";
 
 /**
  * The PDFs open in this window, as tabs.
@@ -10,6 +11,8 @@ import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
  *
  * The parsed PDF is not here. A tab is the identity the session needs to load
  * that document again: its id, the library path, and the name on the tab.
+ * Where the reader left off is `places`, keyed by that path: a few numbers per
+ * file, kept so a switch can return to the same line without holding the file.
  */
 export type PdfTab = {
   documentId: number;
@@ -28,13 +31,41 @@ export type PdfTabsState = {
    * restore cannot bring back something that is already a tab.
    */
   closedIds: number[];
+  /**
+   * Where each file was left, by library path.
+   *
+   * Survives closing a tab, so opening it again in this window returns to the
+   * same line. A deleted document drops its entry with the tab.
+   */
+  places: Record<string, PdfScrollPlace>;
 };
 
 const initialState: PdfTabsState = {
   tabs: [],
   activeId: null,
   closedIds: [],
+  places: {},
 };
+
+/** A fraction that is a real position on a page, or null when it is not. */
+function scrollPlace(value: PdfScrollPlace): PdfScrollPlace | null {
+  const page = Math.round(value.page);
+  if (!Number.isFinite(page) || page < 1) return null;
+  const unit = (part: number) => {
+    if (!Number.isFinite(part)) return 0;
+    return Math.min(1, Math.max(0, part));
+  };
+  return { page, fracY: unit(value.fracY), fracX: unit(value.fracX) };
+}
+
+/** The place followed the file to its new path. */
+function movePlace(state: PdfTabsState, from: string, to: string) {
+  if (from === to) return;
+  const place = state.places[from];
+  if (!place) return;
+  if (!state.places[to]) state.places[to] = place;
+  delete state.places[from];
+}
 
 const pdfTabsSlice = createSlice({
   name: "pdfTabs",
@@ -54,6 +85,7 @@ const pdfTabsSlice = createSlice({
         const existing = state.tabs.find((entry) => entry.documentId === tab.documentId);
         if (existing) {
           existing.name = tab.name;
+          movePlace(state, existing.path, tab.path);
           existing.path = tab.path;
         } else {
           state.tabs.push(tab);
@@ -107,6 +139,8 @@ const pdfTabsSlice = createSlice({
     tabForgotten(state, action: PayloadAction<number>) {
       const id = action.payload;
       const index = state.tabs.findIndex((tab) => tab.documentId === id);
+      const gone = state.tabs[index];
+      if (gone) delete state.places[gone.path];
       state.tabs = state.tabs.filter((tab) => tab.documentId !== id);
       state.closedIds = state.closedIds.filter((closed) => closed !== id);
       if (state.activeId !== id) return;
@@ -124,8 +158,15 @@ const pdfTabsSlice = createSlice({
         const next = byId.get(tab.documentId);
         if (!next) continue;
         tab.name = next.name;
+        movePlace(state, tab.path, next.path);
         tab.path = next.path;
       }
+    },
+    /** The file on screen was left at this line. The next open of that path returns here. */
+    pdfPlaceRemembered(state, action: PayloadAction<{ path: string; place: PdfScrollPlace }>) {
+      const place = scrollPlace(action.payload.place);
+      if (!place || action.payload.path.length === 0) return;
+      state.places[action.payload.path] = place;
     },
   },
 });
@@ -137,6 +178,7 @@ export const {
   tabClosed,
   tabForgotten,
   tabLabelsSynced,
+  pdfPlaceRemembered,
 } = pdfTabsSlice.actions;
 
 export default pdfTabsSlice.reducer;
@@ -145,6 +187,11 @@ type WithPdfTabs = { pdfTabs: PdfTabsState };
 export const selectPdfTabs = (state: WithPdfTabs) => state.pdfTabs.tabs;
 export const selectActivePdfId = (state: WithPdfTabs) => state.pdfTabs.activeId;
 export const selectClosedPdfIds = (state: WithPdfTabs) => state.pdfTabs.closedIds;
+
+/** Where this file was left in this window, or null when it has not been read here. */
+export function selectPdfScrollPlace(state: WithPdfTabs, path: string): PdfScrollPlace | null {
+  return state.pdfTabs.places[path] ?? null;
+}
 
 /** The tab on screen, or null when the strip is empty. */
 export function selectActivePdfTab(state: WithPdfTabs): PdfTab | null {

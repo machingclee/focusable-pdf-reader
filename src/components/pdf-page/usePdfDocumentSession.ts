@@ -15,9 +15,10 @@
  *   finishes after a newer one started drops its result instead of painting over
  *   the newer document.
  * - **A page is restored, not jumped.** An open records the page the document was
- *   last read at (`pendingPage`) and the zoom it must settle at first
- *   (`skipRestoreUntilZoom`); `usePlaceRestore` answers the request once the pages
- *   exist. Nothing here scrolls.
+ *   last read at (`pendingPage`), how far into that page the window was
+ *   (`pendingScroll`, when this window has left the file before), and the zoom
+ *   it must settle at first (`skipRestoreUntilZoom`); `usePlaceRestore` answers
+ *   the request once the pages exist. Nothing here scrolls.
  * - **The library is the owner of the file.** A path goes through
  *   `importDocument`, which copies it into the app's library and answers with the
  *   row that owns the copy; only when the backend cannot answer is the file read
@@ -55,6 +56,9 @@ import { dropRecent, filePathFromFile } from "../../prefs";
 import { isPdfFile } from "../../pdfDrop";
 import { isTauri } from "../../windowBridge";
 import { MAX_ZOOM, MIN_ZOOM } from "../../viewerLimits";
+import { store } from "../../store/store";
+import { pdfPlaceRemembered, selectPdfScrollPlace } from "../../store/slices/pdfTabsSlice";
+import { readPdfScrollPlace, type PdfScrollPlace } from "../../pdfScrollPlace";
 import type { PdfDocumentWithNotes } from "../../types/dto";
 
 export type PdfDocumentSessionOptions = {
@@ -95,6 +99,8 @@ export type PdfDocumentSession = {
   /** The page and strip an open asked for, answered by `usePlaceRestore`. */
   pendingPage: RefObject<number | null>;
   pendingStrip: RefObject<{ fracY: number } | null>;
+  /** How far into `pendingPage` the window was, when this file was left here before. */
+  pendingScroll: RefObject<PdfScrollPlace | null>;
   skipRestoreUntilZoom: RefObject<boolean>;
   /** Bumped when an open has settled at its zoom, to re-run the restore. */
   restoreTick: number;
@@ -136,6 +142,7 @@ export function usePdfDocumentSession({
   const openSeq = useRef(0);
   const pendingPage = useRef<number | null>(null);
   const pendingStrip = useRef<{ fracY: number } | null>(null);
+  const pendingScroll = useRef<PdfScrollPlace | null>(null);
   const skipRestoreUntilZoom = useRef(false);
   const [restoreTick, setRestoreTick] = useState(0);
 
@@ -161,12 +168,23 @@ export function usePdfDocumentSession({
     [dispatch],
   );
 
+  /** The file on screen is about to leave. Its line is read while its pages are still up. */
+  const rememberLeavingPlace = useCallback(() => {
+    const path = openedFile.current?.path;
+    const scroller = scrollerRef.current;
+    if (!path || !scroller) return;
+    const place = readPdfScrollPlace(scroller);
+    if (place) dispatch(pdfPlaceRemembered({ path, place }));
+  }, [dispatch, scrollerRef]);
+
   const closePdf = useCallback(() => {
+    rememberLeavingPlace();
     void documentRef.current?.document.cleanup();
     documentRef.current = null;
     openedFile.current = null;
     pendingPage.current = null;
     pendingStrip.current = null;
+    pendingScroll.current = null;
     setDocument(null);
     // The path is what the notes column, the badges and the detached window
     // display. Clearing the pages and leaving the path would keep the old
@@ -179,7 +197,7 @@ export function usePdfDocumentSession({
     // The band, its menu, the menus and the annotation pieces belong to the
     // viewer's stage, which is what `onClosed` puts away.
     onClosed();
-  }, [clearSearch, dispatch, onClosed]);
+  }, [clearSearch, dispatch, onClosed, rememberLeavingPlace]);
 
   const loadFromBytes = useCallback(
     async (
@@ -198,10 +216,14 @@ export function usePdfDocumentSession({
           void loaded.document.cleanup();
           return;
         }
+        // The file still on screen is about to leave. Its line is read now, while
+        // its pages are still the ones in the scroller, and kept against its path.
+        rememberLeavingPlace();
         const prior = recentsRef.current.find((doc) =>
           options.path ? doc.path === options.path : !doc.path && doc.name === sourceName,
         );
-        const targetPage = clamp(Math.round(prior?.page ?? 1), 1, loaded.pages.length);
+        const saved = options.path ? selectPdfScrollPlace(store.getState(), options.path) : null;
+        const targetPage = clamp(Math.round(saved?.page ?? prior?.page ?? 1), 1, loaded.pages.length);
         void documentRef.current?.document.cleanup();
         documentRef.current = loaded;
         openedFile.current = { name: sourceName, path: options.path };
@@ -214,6 +236,7 @@ export function usePdfDocumentSession({
         );
         pendingPage.current = targetPage;
         pendingStrip.current = null;
+        pendingScroll.current = saved;
         skipRestoreUntilZoom.current = fitWidth;
         setDocument(loaded);
         dispatch(pageShown(spreadStart(targetPage, layoutRef.current)));
@@ -245,7 +268,7 @@ export function usePdfDocumentSession({
         if (!options.stillCurrent || options.stillCurrent()) setBusy(false);
       }
     },
-    [clearSearch, dispatch, layoutRef, onOpened, zoomRef, setZoom],
+    [clearSearch, dispatch, layoutRef, onOpened, rememberLeavingPlace, zoomRef, setZoom],
   );
 
   const openFromPath = useCallback(
@@ -394,6 +417,7 @@ export function usePdfDocumentSession({
     openedFile,
     pendingPage,
     pendingStrip,
+    pendingScroll,
     skipRestoreUntilZoom,
     restoreTick,
     bumpRestore: () => setRestoreTick((tick) => tick + 1),

@@ -614,7 +614,6 @@ export const DocumentsColumn = forwardRef<HTMLElement, DocumentsColumnProps>(fun
         )}
 
         <header className="notes-head">
-          <span className="notes-head-title">Documents</span>
           <span className="notes-head-actions">
             <button
               type="button"

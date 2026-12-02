@@ -1,10 +1,9 @@
 /**
- * The documents column standing where the pages rail stands.
+ * The documents column, beside the pages rail.
  *
- * The toolbar's Documents button puts it here in place of the page thumbnails.
+ * ⌘B and the toolbar's Documents button put it here with the page thumbnails.
  * It is the Dashboard's documents column — folders, tags, rename, open — without
- * that tab's list of notes. The backend's status line stays at its foot, which
- * is where the pages rail kept it.
+ * that tab's list of notes. The backend's status line stays at its foot.
  *
  * The width is the viewer's. A drag writes it as the pointer moves, and the
  * window's own half is the ceiling, so the page beside the column keeps a half

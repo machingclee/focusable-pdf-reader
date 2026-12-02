@@ -172,6 +172,7 @@ import {
   pageShown,
   railToggled,
   selectViewer,
+  sideColumnsToggled,
   stripHeightChanged,
   viewShown,
   zoomChanged,
@@ -520,6 +521,7 @@ export function ViewerWindow() {
   const openDocRef = session.openedFile;
   const pendingPageRestore = session.pendingPage;
   const pendingStripRestore = session.pendingStrip;
+  const pendingScrollRestore = session.pendingScroll;
   const skipRestoreUntilZoom = session.skipRestoreUntilZoom;
   const restoreTick = session.restoreTick;
   const { openWithPicker, openViaLibrary, closePdf, openFiles } = session;
@@ -581,16 +583,15 @@ export function ViewerWindow() {
    *
    * That window was opened for one passage: its page and its note. The rail's
    * job is getting somewhere else, which is the one thing this window is not for,
-   * so it arrives folded to its label and is one click (or ⌘B) away when the
-   * reader does want to move.
+   * so it arrives folded, and ⌘B brings the documents column and the pages back
+   * together when the reader does want to move.
    */
   const showThumbs = viewer.railOpen;
   /**
-   * The documents column, in the rail's place.
+   * The documents column, beside the pages rail.
    *
-   * Opened from the toolbar, beside Open PDF. While it is open the thumbnails
-   * are not drawn: the column is the library, and the pages come back when it
-   * closes. The width is what the page gives up, so a drag here is a relayout.
+   * ⌘B shows the two together or hides them together. The width each one takes
+   * is what the page gives up, so a drag on either is a relayout.
    */
   const documentsOpen = viewer.documentsOpen;
   const documentsWidth = viewer.documentsWidth;
@@ -1854,9 +1855,9 @@ export function ViewerWindow() {
       zoom,
       railOpen: showThumbs,
       railWidth,
-      // Whichever column is actually standing on the left. The rail's own width
-      // stays in the fields above; this is the one the page gave room to.
-      sideWidth: documentsOpen ? documentsWidth : showThumbs ? railWidth : 0,
+      // Both columns, when they are standing. The rail's own width stays in the
+      // fields above; this is the room the page gave up.
+      sideWidth: (documentsOpen ? documentsWidth : 0) + (showThumbs ? railWidth : 0),
     },
     band: readScrollBand,
     notes: readNotesPlace,
@@ -2512,6 +2513,7 @@ export function ViewerWindow() {
     setHighlightMenu,
     setEventLogOpen,
     toggleRail: () => dispatch(railToggled()),
+    toggleSideColumns: () => dispatch(sideColumnsToggled()),
     setStripHeight,
     closeOverlays,
     eventLogOpen,
@@ -2608,17 +2610,46 @@ export function ViewerWindow() {
     [scrollScrollerTo],
   );
 
+  /**
+   * Put a remembered line at the top of the window.
+   *
+   * The fractions are of the page, measured when the reader left the file, so
+   * the line comes back after this open has fitted the page to the window.
+   */
+  const scrollToPlace = useCallback(
+    (node: HTMLElement, place: { fracY: number; fracX: number }) => {
+      const scroller = scrollerRef.current;
+      if (!scroller) return null;
+      resetPan();
+      const scrollerRect = scroller.getBoundingClientRect();
+      const nodeRect = node.getBoundingClientRect();
+      if (nodeRect.height <= 0) return null;
+      const pageTop = nodeRect.top - scrollerRect.top + scroller.scrollTop;
+      const top = Math.max(0, pageTop + place.fracY * nodeRect.height);
+      let left = scroller.scrollLeft;
+      if (nodeRect.width > scrollerRect.width) {
+        const pageLeft = nodeRect.left - scrollerRect.left + scroller.scrollLeft;
+        left = Math.max(0, pageLeft + place.fracX * nodeRect.width);
+      }
+      scroller.scrollTo({ top, left });
+      return top;
+    },
+    [resetPan],
+  );
+
   usePlaceRestore({
     pdf,
     scrollerRef,
     jumpingToPage,
     pendingPage: pendingPageRestore,
     pendingStrip: pendingStripRestore,
+    pendingScroll: pendingScrollRestore,
     skipUntilZoom: skipRestoreUntilZoom,
     restoreTick,
     zoom,
     area: stage.size,
     scrollToPage: scrollPageTop,
+    scrollToPlace,
     alignStripUnderBand,
     // The spread's first page, so Two Pages names the page the counter and the
     // rail agree on — the same answer a jump gives (`goToPage`).
@@ -4209,7 +4240,7 @@ export function ViewerWindow() {
                   onStatus={setSavedToast}
                 />
               )}
-              {!documentsOpen && pdf && (
+              {pdf && (
                 <PDFThumbnailRail pages={pdf.pages} sourceName={pdf.sourceName} />
               )}
               <ViewerStage

@@ -36,12 +36,11 @@ export type ViewerState = {
   /** How wide the rail is while it is open, in px. */
   railWidth: number;
   /**
-   * The documents column is standing where the pages rail stands.
+   * The documents column, beside the pages rail.
    *
-   * The toolbar's Documents button opens it. While it is open the rail is not
-   * drawn: this column is the library — folders, tags, the documents themselves —
-   * and the pages come back when it closes. It is the Dashboard's documents
-   * column without that tab's list of notes.
+   * ⌘B and the toolbar's Documents button show the two together or hide them
+   * together. It is the Dashboard's documents column without that tab's list of
+   * notes.
    */
   documentsOpen: boolean;
   /** How wide that column is, in px. */
@@ -149,6 +148,15 @@ const viewerSlice = createSlice({
     documentsPanelToggled(state) {
       state.documentsOpen = !state.documentsOpen;
     },
+    /**
+     * ⌘B. The documents column is what the chord turns on and off, and the pages
+     * rail goes with it: one press shows both, the next hides both.
+     */
+    sideColumnsToggled(state) {
+      const next = !state.documentsOpen;
+      state.documentsOpen = next;
+      state.railOpen = next;
+    },
     documentsPanelOpened(state, action: PayloadAction<boolean>) {
       state.documentsOpen = action.payload;
     },
@@ -231,6 +239,7 @@ export const {
   railOpened,
   railWidthChanged,
   documentsPanelToggled,
+  sideColumnsToggled,
   documentsPanelOpened,
   documentsPanelWidthChanged,
   stripHeightChanged,

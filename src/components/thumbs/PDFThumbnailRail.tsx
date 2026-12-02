@@ -2,8 +2,7 @@
  * The pages rail: every page of the open document down the left side, with the
  * page the reader is on marked, plus the backend's status line at its foot.
  *
- * Folded, it keeps its label so it can be opened again, and a sliver of its
- * status line so the app's health still shows when the rail does not.
+ * Closed, the column is gone. ⌘B brings it back with the documents column.
  *
  * The backend status closes this column instead of sitting in a bar of its own:
  * the rail already runs the window's full height, and a row across the bottom
@@ -19,10 +18,8 @@ import { BackendStatusChip } from "../BackendStatusBar";
 import { ThumbnailView } from "../pdf-page/ThumbnailView";
 import { sameSpread } from "../../pageLayout";
 import type { LoadedPage } from "../../pdf";
-import { SHORTCUT } from "../../shortcutHints";
 import { useAppDispatch, useAppSelector } from "../../store/hooks";
 import {
-  railOpened,
   railWidthChanged,
   selectCurrentPage,
   selectPageLayout,
@@ -80,33 +77,10 @@ export function PDFThumbnailRail({ pages, sourceName }: ThumbnailRailProps) {
     handle.addEventListener("pointercancel", onUp);
   };
 
-  const label = (
-    <button
-      className="thumbs-label"
-      onClick={() => dispatch(railOpened(!open))}
-      aria-pressed={open ? "true" : undefined}
-      title={`Pages (${SHORTCUT.chord(SHORTCUT.mod, "B")})`}
-    >
-      Pages
-    </button>
-  );
-
-  if (!open) {
-    return (
-      <div className="thumbs-collapsed">
-        {label}
-        {/* A sliver of rail has no width for a label: the dot alone still says
-        the backend is up, and its tooltip carries the address. */}
-        <div className="rail-status">
-          <BackendStatusChip compact />
-        </div>
-      </div>
-    );
-  }
+  if (!open) return null;
 
   return (
     <aside className="thumbs-pane" ref={paneRef} style={{ width }}>
-      <div className="thumbs-head">{label}</div>
       <nav className="thumbs" aria-label="Page thumbnails">
         {pages.map((page) => (
           <ThumbnailView

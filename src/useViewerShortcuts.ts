@@ -103,6 +103,8 @@ export type ViewerShortcutOptions = {
   setHighlightMenu: (menu: null) => void;
   setEventLogOpen: (open: boolean) => void;
   toggleRail: () => void;
+  /** ⌘B: the documents column and the pages rail, shown together or hidden together. */
+  toggleSideColumns: () => void;
   setStripHeight: (pt: number) => void;
   /** Escape's one-layer-back order, and the find box it closes. */
   closeOverlays: () => boolean;
@@ -149,6 +151,7 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
     setHighlightMenu,
     setEventLogOpen,
     toggleRail,
+    toggleSideColumns,
     setStripHeight,
     closeOverlays,
     eventLogOpen,
@@ -374,6 +377,22 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
         return;
       }
 
+      /* ⌘B still reaches the viewer from inside the documents column: that chord
+         is how the column is closed, so a press that starts in its filter or on
+         a row has to land. The note dialog keeps the key — it is modal. */
+      if (
+        view === "pdf" &&
+        pdf &&
+        target?.closest(".pdf-documents-pane") &&
+        !document.querySelector(".note-backdrop") &&
+        panelShortcut(event) === "pages"
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        toggleSideColumns();
+        return;
+      }
+
       /* The docked columns own their keyboards the same way: typing a request id
          into the event log must not also toggle focus mode or the pages rail, and
          its own controls are what answer the keys pressed inside it. */
@@ -381,16 +400,16 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
 
       if (view !== "pdf") return;
 
-      // The panel chords. All move the same state their buttons do: ⌘B closes the
-      // Pages rail when it is in the way and brings it back, ⌘⌥B does the same
-      // for the notes column, and ⌘⌥⇧B moves that column into a window of its
-      // own (or raises it, when it is already out).
+      // The panel chords. ⌘B shows the documents column and the pages rail
+      // together, or hides both. ⌘⌥B does the same for the notes column, and
+      // ⌘⌥⇧B moves that column into a window of its own (or raises it, when it
+      // is already out).
       const shortcut = panelShortcut(event);
       if (shortcut === "pages") {
         if (!pdf) return;
         event.preventDefault();
         event.stopPropagation();
-        toggleRail();
+        toggleSideColumns();
         return;
       }
       if (shortcut === "notes-panel") {
@@ -541,6 +560,7 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
     stepPdfScrollHistory,
     switchView,
     toggleNotesPanel,
+    toggleSideColumns,
     view,
   ]);
 }

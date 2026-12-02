@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import pdfTabsReducer, {
+  pdfPlaceRemembered,
   tabClosed,
   tabForgotten,
+  tabLabelsSynced,
   tabsOpened,
   tabsReordered,
   type PdfTab,
@@ -84,5 +86,37 @@ describe("pdf tabs", () => {
     const moved = pdfTabsReducer(state, tabsReordered([3, 1, 2]));
     expect(moved.tabs.map((entry) => entry.documentId)).toEqual([3, 1, 2]);
     expect(moved.activeId).toBe(1);
+  });
+
+  test("a file keeps the line it was left on, including after its tab is closed", () => {
+    const place = { page: 12, fracY: 0.4, fracX: 0 };
+    const state = pdfTabsReducer(
+      opened(tab(1)),
+      pdfPlaceRemembered({ path: "/library/1.pdf", place }),
+    );
+    expect(state.places["/library/1.pdf"]).toEqual(place);
+
+    const closed = pdfTabsReducer(state, tabClosed(1));
+    expect(closed.places["/library/1.pdf"]).toEqual(place);
+
+    const again = pdfTabsReducer(closed, tabsOpened([tab(1)]));
+    expect(again.places["/library/1.pdf"]).toEqual(place);
+  });
+
+  test("a renamed path keeps its line, and deleting the document drops it", () => {
+    const place = { page: 3, fracY: 0.2, fracX: 0 };
+    const state = pdfTabsReducer(
+      opened(tab(1)),
+      pdfPlaceRemembered({ path: "/library/1.pdf", place }),
+    );
+    const renamed = pdfTabsReducer(
+      state,
+      tabLabelsSynced([{ documentId: 1, path: "/library/renamed.pdf", name: "renamed" }]),
+    );
+    expect(renamed.places["/library/1.pdf"]).toBeUndefined();
+    expect(renamed.places["/library/renamed.pdf"]).toEqual(place);
+
+    const forgotten = pdfTabsReducer(renamed, tabForgotten(1));
+    expect(forgotten.places["/library/renamed.pdf"]).toBeUndefined();
   });
 });

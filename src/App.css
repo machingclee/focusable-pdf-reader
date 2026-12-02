@@ -664,80 +664,11 @@ button:disabled {
   min-width: 132px;
   max-width: 360px;
   border-right: 1px solid var(--line);
-  background: var(--bg-rail);
+  /* Brighter than the recessed --bg-rail the rest of the chrome still uses, so
+     the thumbnail tray reads as its own column. The foot stays one step above
+     this fill. */
+  background: #46464e;
   user-select: none;
-}
-
-.thumbs-head {
-  display: flex;
-  align-items: center;
-  min-height: 44px;
-  padding: 8px 10px;
-  font-size: 12px;
-  border-bottom: 1px solid var(--line);
-}
-
-.thumbs-collapsed {
-  display: flex;
-  /* The label stays at the top, the backend dot sits on the window's bottom edge
-     — the corner the status bar used to occupy. */
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: space-between;
-  padding: 8px 8px 0;
-  font-size: 12px;
-  border-right: 1px solid var(--line);
-  background: var(--bg-rail);
-}
-
-/* Collapsed, the rail is a sliver: the dot is the whole indicator, and the
-   tooltip on the chip carries the address and the health sentence. */
-.thumbs-collapsed .rail-status {
-  align-self: center;
-  padding: 0 0 8px;
-  /* A sliver has no width for a rule across it, no sentence to close, and no band
-     to sit on: the dot alone is the whole indicator. */
-  border-top: 0;
-  background: transparent;
-}
-
-.thumbs-collapsed .backend-status {
-  /* A dot, hugging its own width: the sliver has no row to fill. */
-  flex: 0 0 auto;
-  gap: 0;
-  padding: 0 4px;
-}
-
-.thumbs-collapsed .backend-status-label {
-  display: none;
-}
-
-/* The rail's label is also the control that closes and reopens it, so it reads as
-   text: no border, no fill, no pill. Only the letters answer the pointer. */
-.thumbs-label {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  cursor: pointer;
-  transition: color 120ms ease;
-}
-
-.thumbs-label:hover {
-  background: transparent;
-  color: var(--text);
-}
-
-/* Keyboard focus still has to be visible without a box, so it is drawn outside
-   the text rather than around it. */
-.thumbs-label:focus-visible {
-  outline: 1px solid rgba(255, 255, 255, 0.5);
-  outline-offset: 3px;
-  border-radius: 3px;
 }
 
 .thumbs-resizer,
@@ -799,6 +730,11 @@ button:disabled {
   padding: 12px 12px 28px;
   overflow: auto;
   overscroll-behavior: contain;
+  /* `padding-bottom` only trails the last thumb. The active page is brought in
+     with `scrollIntoView`, which aligns to the scrollport, so without this the
+     thumb's box lands on the status row. The inset keeps that landing clear of
+     the backend line. */
+  scroll-padding-bottom: 16px;
 }
 
 .thumb {
@@ -848,6 +784,7 @@ button:disabled {
 }
 
 .thumb.active {
+  border-radius: 6px;
   background: rgba(255, 255, 255, 0.26);
   color: var(--text);
 }
@@ -1928,6 +1865,12 @@ canvas[data-painting] {
   user-select: none;
 }
 
+/* The pages column sits above --bg-foot, so its status line steps up from the
+   new tray instead of dropping back to the darker foot used elsewhere. */
+.thumbs-pane .rail-status {
+  background: #52525a;
+}
+
 /* The sentence takes the whole row and centres what is in it: at the foot of a
    column it reads as that column's status line, and the whole row becomes the
    target that opens the API docs rather than the width of the address. */
@@ -2737,6 +2680,10 @@ canvas[data-painting] {
 .notes-documents > .notes-head,
 .notes-documents > .notes-message {
   padding-right: 17px;
+}
+
+.notes-documents > .notes-head {
+  border-bottom: 0;
 }
 
 .notes-strips {
@@ -5744,13 +5691,9 @@ body.is-resizing-note * {
   color: var(--text);
 }
 
-/* The documents header is the only one with a field in it: the actions take the
-   width the title does not need, and the tag field takes the actions' width, so
-   the field grows with the rail and shrinks with it to its own floor. */
-.notes-documents > .notes-head .notes-head-title {
-  flex: 0 1 auto;
-}
-
+/* The documents header is the only one with a field in it. The actions fill the
+   row, and the tag field takes their spare width, so the field grows with the
+   rail and shrinks with it to its own floor. */
 .notes-documents > .notes-head .notes-head-actions {
   flex: 1 1 auto;
 }
@@ -5763,7 +5706,7 @@ body.is-resizing-note * {
   align-items: center;
   gap: 6px;
   min-width: 80px;
-  height: 26px;
+  height: 28px;
   padding: 0 8px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: var(--control-radius);

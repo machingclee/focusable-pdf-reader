@@ -1,14 +1,14 @@
 /**
  * Opening a document, and the library beside the page.
  *
- * Open PDF asks the filesystem. Documents replaces the pages rail with the
- * library — the same folders and tags as the Dashboard, without that tab's list
- * of notes — so a document already read is opened from there. The two sit
- * together because they answer the same question: which PDF.
+ * Open PDF asks the filesystem. Documents shows the library beside the pages
+ * rail — the same folders and tags as the Dashboard, without that tab's list of
+ * notes. ⌘B shows those two columns together or hides them together.
  */
 import { Library } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "../../store/hooks";
-import { documentsPanelToggled, selectDocumentsOpen } from "../../store/slices/viewerSlice";
+import { selectDocumentsOpen, sideColumnsToggled } from "../../store/slices/viewerSlice";
+import { SHORTCUT } from "../../shortcutHints";
 import { useViewerCommands } from "../app/viewerCommands";
 
 export function OpenDocumentControls() {
@@ -27,10 +27,10 @@ export function OpenDocumentControls() {
         aria-pressed={documentsOpen}
         title={
           documentsOpen
-            ? "Show the pages"
-            : "Documents — folders and tags, in place of the pages"
+            ? `Hide documents and pages (${SHORTCUT.chord(SHORTCUT.mod, "B")})`
+            : `Show documents and pages (${SHORTCUT.chord(SHORTCUT.mod, "B")})`
         }
-        onClick={() => dispatch(documentsPanelToggled())}
+        onClick={() => dispatch(sideColumnsToggled())}
       >
         <Library size={14} aria-hidden />
         Documents

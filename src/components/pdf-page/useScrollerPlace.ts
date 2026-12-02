@@ -140,7 +140,7 @@ export function useScrollerPlace({
 
   // The page being read: recomputed on every scroll frame, and whenever the
   // geometry under it changes (zoom, layout, the pages rail, or the documents
-  // column standing in its place).
+  // column beside it).
   useEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller || !pdf) return;
