@@ -56,6 +56,8 @@ import {
   type ViewerCommands,
 } from "../../components/app/viewerCommands";
 import { PDFThumbnailRail } from "../thumbs/PDFThumbnailRail";
+import { PdfDocumentsPanel } from "../documents/PdfDocumentsPanel";
+import { PdfTabBar } from "../tabs/PdfTabBar";
 import { DashboardTab } from "../../components/dashboard/DashboardTab";
 import { ViewerStage } from "../../components/stage/ViewerStage";
 import { useHighlightPenSession } from "../../components/highlight/useHighlightPenSession";
@@ -127,6 +129,7 @@ import type {
   Note,
   NoteWithDocument,
   PdfDocumentListItem,
+  PdfDocumentWithNotes,
 } from "../../types/dto";
 import { apiErrorMessage } from "../../store/api/baseApi";
 import { noteApi } from "../../store/api/noteApi";
@@ -173,6 +176,15 @@ import {
   viewShown,
   zoomChanged,
 } from "../../store/slices/viewerSlice";
+import {
+  selectActivePdfTab,
+  selectClosedPdfIds,
+  tabActivated,
+  tabClosed,
+  tabForgotten,
+  tabLabelsSynced,
+  tabsOpened,
+} from "../../store/slices/pdfTabsSlice";
 import { store } from "../../store/store";
 import {
   activePdfScrollBand,
@@ -478,6 +490,19 @@ export function ViewerWindow() {
    * page's menu — is put away through `onOpened` / `onClosed`, which is the one
    * thing the session cannot know about.
    */
+  /**
+   * A library open becomes a tab, and the first document of the batch is the
+   * one on screen. The others stay in the strip until the reader chooses them.
+   * A document already open is not opened twice: its tab is the one shown.
+   */
+  const adoptImportedTabs = useCallback((documents: PdfDocumentWithNotes[]) => {
+    dispatch(tabsOpened(documents.map((document) => ({
+      documentId: document.id,
+      path: document.file_path,
+      name: document.name,
+    }))));
+  }, [dispatch]);
+
   const session = usePdfDocumentSession({
     layoutRef: pageLayoutRef,
     zoomRef,
@@ -487,6 +512,7 @@ export function ViewerWindow() {
     onOpened: () => resetStageForDocument(),
     onClosed: () => resetStageForDocument(),
     setZoom,
+    onImported: adoptImportedTabs,
   });
 
   const pdf = session.pdf;
@@ -559,6 +585,15 @@ export function ViewerWindow() {
    * reader does want to move.
    */
   const showThumbs = viewer.railOpen;
+  /**
+   * The documents column, in the rail's place.
+   *
+   * Opened from the toolbar, beside Open PDF. While it is open the thumbnails
+   * are not drawn: the column is the library, and the pages come back when it
+   * closes. The width is what the page gives up, so a drag here is a relayout.
+   */
+  const documentsOpen = viewer.documentsOpen;
+  const documentsWidth = viewer.documentsWidth;
   const pageLayout = viewer.pageLayout;
   const currentPage = viewer.currentPage;
   const stripHeight = viewer.stripHeight;
@@ -797,6 +832,15 @@ export function ViewerWindow() {
   const { data: savedDocuments } = pdfDocumentApi.endpoints.listDocuments.useQuery(undefined, {
     skip: !openPath,
   });
+  // A rename in the library should reach the tab that already shows that document.
+  useEffect(() => {
+    if (!savedDocuments) return;
+    dispatch(tabLabelsSynced(savedDocuments.map((document) => ({
+      documentId: document.id,
+      path: document.file_path,
+      name: document.name,
+    }))));
+  }, [dispatch, savedDocuments]);
   const openDocumentId = useMemo(
     () =>
       openPath ? (savedDocuments?.find((document) => document.file_path === openPath)?.id ?? null) : null,
@@ -1578,6 +1622,16 @@ export function ViewerWindow() {
    */
   const [dashboardMounted, setDashboardMounted] = useState(view === "dashboard");
   if (view === "dashboard" && !dashboardMounted) setDashboardMounted(true);
+  /**
+   * The documents column, mounted on its first opening and kept after that.
+   *
+   * Closing it puts the pages back, and opening it again should find the folders
+   * where they were left — the same reason the Dashboard stays mounted. It is not
+   * mounted before that first opening: a window that never asks for the library
+   * does not pay for its queries.
+   */
+  const [documentsMounted, setDocumentsMounted] = useState(documentsOpen);
+  if (documentsOpen && !documentsMounted) setDocumentsMounted(true);
 
   // The PDF view is hidden, not unmounted, so a page box can stay focused after
   // the reader has gone to Notes. That hidden field would take Ctrl+Z.
@@ -1796,7 +1850,14 @@ export function ViewerWindow() {
     layout: pageLayout,
     jumpingToPage,
     onPageShown: setCurrentPage,
-    relayout: { zoom, railOpen: showThumbs, railWidth },
+    relayout: {
+      zoom,
+      railOpen: showThumbs,
+      railWidth,
+      // Whichever column is actually standing on the left. The rail's own width
+      // stays in the fields above; this is the one the page gave room to.
+      sideWidth: documentsOpen ? documentsWidth : showThumbs ? railWidth : 0,
+    },
     band: readScrollBand,
     notes: readNotesPlace,
   });
@@ -2357,6 +2418,79 @@ export function ViewerWindow() {
   layoutOverlaysRef.current = layout.layoutOverlays;
 
   /**
+   * Show this tab's PDF. Its notes follow, because the notes column reads the
+   * document that is on screen. A tab that is already showing is left alone:
+   * choosing it again must not reload the pages under the reader.
+   */
+  const selectPdfTab = useCallback((documentId: number) => {
+    const chosen = store.getState().pdfTabs.tabs.find((entry) => entry.documentId === documentId);
+    if (!chosen) return;
+    if (openDocRef.current?.path === chosen.path) {
+      dispatch(tabActivated(documentId));
+      return;
+    }
+    const previous = store.getState().pdfTabs.activeId;
+    dispatch(tabActivated(documentId));
+    void openViaLibrary(chosen.path, chosen.name).then((opened) => {
+      if (!opened && previous != null) dispatch(tabActivated(previous));
+    });
+  }, [dispatch, openViaLibrary]);
+
+  /**
+   * Close this tab. The one on screen, closed, gives way to its neighbour; the
+   * last one leaves the page empty. The id is kept so ⌘⇧T can open it again.
+   */
+  const closePdfTab = useCallback((documentId: number) => {
+    const wasActive = store.getState().pdfTabs.activeId === documentId;
+    dispatch(tabClosed(documentId));
+    if (!wasActive) return;
+    const next = selectActivePdfTab(store.getState());
+    if (!next) {
+      closePdf();
+      return;
+    }
+    if (openDocRef.current?.path === next.path) return;
+    void openViaLibrary(next.path, next.name).then((opened) => {
+      if (!opened) closePdf();
+    });
+  }, [closePdf, dispatch, openViaLibrary]);
+
+  /**
+   * ⌘⇧T. The closed ids are a stack: the last one closed is the one opened.
+   * A document the library no longer has is dropped, and the reader is told,
+   * rather than left pressing the chord against an id that can never return.
+   */
+  const reopenClosedTab = useCallback(() => {
+    const closedIds = selectClosedPdfIds(store.getState());
+    const id = closedIds[closedIds.length - 1];
+    if (id == null) return;
+    void (async () => {
+      let documents: PdfDocumentListItem[];
+      try {
+        documents = await dispatch(pdfDocumentApi.endpoints.listDocuments.initiate()).unwrap();
+      } catch {
+        setSavedToast("Could not reopen that document.");
+        return;
+      }
+      const document = documents.find((entry) => entry.id === id);
+      if (!document) {
+        dispatch(tabForgotten(id));
+        setSavedToast("That document is no longer available.");
+        return;
+      }
+      if (openDocRef.current?.path === document.file_path) {
+        dispatch(tabsOpened([{
+          documentId: document.id,
+          path: document.file_path,
+          name: document.name,
+        }]));
+        return;
+      }
+      await openViaLibrary(document.file_path, document.name);
+    })();
+  }, [dispatch, openViaLibrary, setSavedToast]);
+
+  /**
    * The keyboard: every key the viewer answers, in one order. The map itself is
    * `useViewerShortcuts`; this only says what it may act on.
    */
@@ -2389,6 +2523,7 @@ export function ViewerWindow() {
     toggleNotesPanel,
     revealNotesWindow,
     openWithPicker,
+    reopenClosedTab,
     stripHeightRef,
     zoomRef,
     toggleHighlightPenRef,
@@ -3524,6 +3659,7 @@ export function ViewerWindow() {
    */
   const onDocumentDeleted = useCallback(
     async (document: PdfDocumentListItem) => {
+      dispatch(tabForgotten(document.id));
       const remaining = pdfDocumentApi.endpoints.listDocuments.select()(store.getState()).data ?? [];
       const next = deletedOpenDocument(openDocRef.current?.path, document.file_path, remaining);
       if (next.action === "leave") return;
@@ -3546,28 +3682,43 @@ export function ViewerWindow() {
         if (openDocRef.current?.path !== document.file_path) return;
         if ((cause as { status?: unknown }).status !== 404) return;
         setRecents((current) => dropRecent(current, document.file_path));
+        const nextTab = selectActivePdfTab(store.getState());
+        if (nextTab) {
+          await openViaLibrary(nextTab.path, nextTab.name);
+          return;
+        }
         closePdf();
         setError("That file is no longer available.");
       }
     },
-    [closePdf, isViewerWindow, openViaLibrary, resolveDocument],
+    [closePdf, dispatch, isViewerWindow, openViaLibrary, resolveDocument],
   );
 
   /**
-   * The Notes list asked to read this document.
+   * The documents column asked to read this document.
    *
-   * The same open a strip uses, without parking a band: the library copy becomes
-   * the PDF on screen, and the viewer comes forward so that is what is showing.
-   * A file that can no longer be opened leaves the reader on the Dashboard tab,
-   * where the failure was already reported.
+   * It opens as a tab — a PDF already open is shown, not loaded again — and the
+   * PDF view comes forward so that tab is what is showing. The notes column
+   * follows the document on screen. A file that can no longer be opened leaves
+   * the reader on the Dashboard, where the failure was already reported.
    */
   const openDocumentFromNotes = useCallback(
     async (document: PdfDocumentListItem) => {
       switchView("pdf");
-      if (openDocRef.current?.path === document.file_path) return;
+      // Already on screen: make sure it has a tab and show that, instead of
+      // opening it a second time. Any other document is a new tab; the one that
+      // was on screen stays in the strip.
+      if (openDocRef.current?.path === document.file_path) {
+        dispatch(tabsOpened([{
+          documentId: document.id,
+          path: document.file_path,
+          name: document.name,
+        }]));
+        return;
+      }
       if (!(await openViaLibrary(document.file_path, document.name))) switchView("dashboard");
     },
-    [openViaLibrary],
+    [dispatch, openViaLibrary],
   );
 
   /**
@@ -4038,8 +4189,27 @@ export function ViewerWindow() {
           down to the drag surface that makes it chrome. */}
             <PdfToolbar />
 
+            {/* The open PDFs. The Dashboard never draws this: the strip lives in
+                the PDF view, under its toolbar, and that view is what is hidden
+                when the Dashboard is the tab on screen. */}
+            <PdfTabBar onSelect={selectPdfTab} onClose={closePdfTab} />
+
             <div className="workspace">
-              {pdf && (
+              {documentsMounted && (
+                <PdfDocumentsPanel
+                  shown={documentsOpen}
+                  active={view === "pdf" && documentsOpen}
+                  width={documentsWidth}
+                  preferredDocumentId={openDocumentId}
+                  onOpenDocument={(document) => void openDocumentFromNotes(document)}
+                  onOpenDocumentInNewWindow={
+                    isTauri() ? (document) => void openDocumentInNewWindow(document) : undefined
+                  }
+                  onDocumentDeleted={(document) => void onDocumentDeleted(document)}
+                  onStatus={setSavedToast}
+                />
+              )}
+              {!documentsOpen && pdf && (
                 <PDFThumbnailRail pages={pdf.pages} sourceName={pdf.sourceName} />
               )}
               <ViewerStage

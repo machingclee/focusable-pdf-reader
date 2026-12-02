@@ -48,6 +48,17 @@ export function panelShortcut(event: ShortcutKey): PanelShortcut | null {
  * Matched on `code`. Option remaps `key` on macOS, and a text field keeps the
  * chord for its own word-by-word movement. Command and Shift stay free.
  */
+/**
+ * ⌘⇧T brings back the PDF tab that was closed last.
+ *
+ * Matched on `code`, like the other chords. Shift is required, Option is not:
+ * ⌘T stays free, and ⌘⇧T is the browser's own "reopen closed tab".
+ */
+export function reopenTabShortcut(event: ShortcutKey): boolean {
+  const meta = event.metaKey || event.ctrlKey;
+  return meta && event.shiftKey && !event.altKey && event.code === "KeyT";
+}
+
 export function scrollHistoryShortcut(event: ShortcutKey): -1 | 1 | null {
   const meta = event.metaKey || event.ctrlKey;
   if (!event.altKey || meta || event.shiftKey) return null;
@@ -63,7 +74,8 @@ export type PressSurface = "page" | "notes" | "dialog" | "log";
  * Where a press started, as the page's own chords care about it.
  *
  * The viewer's columns are told apart by the class their container carries
- * (`.doc-notes` is the docked column, `.notes` the Dashboard's pane), the
+ * (`.doc-notes` is the docked column, `.notes` the Dashboard's pane, and
+ * `.pdf-documents-pane` the library standing in for the pages rail), the
  * markdown popup by `.note-backdrop`, and the event log by its own panel. A press
  * on the page — or on anything outside those — started on the paper.
  */
@@ -71,7 +83,7 @@ export function pressSurface(target: Element | null): PressSurface {
   if (!target) return "page";
   if (target.closest(".note-backdrop")) return "dialog";
   if (target.closest(".event-log-panel")) return "log";
-  if (target.closest(".doc-notes, .notes")) return "notes";
+  if (target.closest(".doc-notes, .notes, .pdf-documents-pane")) return "notes";
   return "page";
 }
 

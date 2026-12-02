@@ -101,7 +101,8 @@ describe("PdfToolbar", () => {
   test("with no document, the controls that need one are disabled", () => {
     const html = renderToolbar();
     expect(html).toContain("No document open");
-    expect(html).toContain(">No recents</option>");
+    expect(html).toContain("Documents");
+    expect(html).toContain('aria-pressed="false"');
     // The zoom steppers, Fit and the notes toggle all need a page to act on.
     expect(html).toContain('disabled="" aria-label="Zoom out"');
     expect(html).toContain('disabled="" aria-label="Zoom in"');
@@ -113,14 +114,14 @@ describe("PdfToolbar", () => {
 });
 
 describe("PdfToolbar with a document", () => {
-  test("the readout, the recents and the enabled controls come from the store", () => {
+  test("the readout and the enabled controls come from the store", () => {
     const store = testStore();
     store.dispatch(documentOpened({ path: "/library/a.pdf", name: "a.pdf", pageCount: 42 }));
     store.dispatch(recentsRestored([{ name: "a.pdf", path: "/library/a.pdf", openedAt: 1 }]));
     store.dispatch(viewerInitialized(initialViewerState({ pageLayout: "single", railOpen: true, stripHeight: 160, stripBlur: 5 })));
     const html = renderToolbar(store);
     expect(html).toContain("/ 42");
-    expect(html).toContain("Open recent…");
+    expect(html).toContain("Documents");
     expect(html).toContain("42");
     expect(html).not.toContain("No document open");
     // With a document, the controls that need one are live.

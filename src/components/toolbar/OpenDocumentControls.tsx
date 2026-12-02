@@ -1,52 +1,40 @@
 /**
- * Opening a document: the picker, and the list of documents already read.
+ * Opening a document, and the library beside the page.
  *
- * The two belong together because they answer the same question — which PDF —
- * one by asking the filesystem and one by asking history. No "Recents" caption:
- * the control already reads "Open recent…", and the row has better uses for the
- * width.
- *
- * The list is the document slice's, and opening is a viewer command: the toolbar
- * does not need to know who holds either.
+ * Open PDF asks the filesystem. Documents replaces the pages rail with the
+ * library — the same folders and tags as the Dashboard, without that tab's list
+ * of notes — so a document already read is opened from there. The two sit
+ * together because they answer the same question: which PDF.
  */
-import { useAppSelector } from "../../store/hooks";
-import { selectRecents } from "../../store/slices/documentSlice";
+import { Library } from "lucide-react";
+import { useAppDispatch, useAppSelector } from "../../store/hooks";
+import { documentsPanelToggled, selectDocumentsOpen } from "../../store/slices/viewerSlice";
 import { useViewerCommands } from "../app/viewerCommands";
 
 export function OpenDocumentControls() {
-  const recents = useAppSelector(selectRecents);
-  const { openPicker, openRecent } = useViewerCommands();
+  const dispatch = useAppDispatch();
+  const documentsOpen = useAppSelector(selectDocumentsOpen);
+  const { openPicker } = useViewerCommands();
 
   return (
     <div className="toolbar-cluster">
       <button className="primary" onClick={() => openPicker()}>
         Open PDF
       </button>
-      <label className="recents-picker">
-        <select
-          value=""
-          disabled={recents.length === 0}
-          onChange={(event) => {
-            const path = event.target.value;
-            event.target.value = "";
-            if (!path) return;
-            openRecent(path);
-          }}
-        >
-          <option value="">
-            {recents.length ? "Open recent…" : "No recents"}
-          </option>
-          {recents.map((doc) => (
-            <option
-              key={doc.path ?? doc.name}
-              value={doc.path ?? ""}
-              disabled={!doc.path}
-            >
-              {doc.name}
-            </option>
-          ))}
-        </select>
-      </label>
+      <button
+        type="button"
+        className={`ghost ghost-with-icon${documentsOpen ? " active" : ""}`}
+        aria-pressed={documentsOpen}
+        title={
+          documentsOpen
+            ? "Show the pages"
+            : "Documents — folders and tags, in place of the pages"
+        }
+        onClick={() => dispatch(documentsPanelToggled())}
+      >
+        <Library size={14} aria-hidden />
+        Documents
+      </button>
     </div>
   );
 }

@@ -15,7 +15,7 @@
  *
  * Portalled to `document.body` for the same reason a context menu is: the
  * document list scrolls and clips, and a preview left inside it would be cut off
- * at the column. Whether it is open at all is `DashboardView`'s decision — it knows
+ * at the column. Whether it is open at all is `DocumentsColumn`'s decision — it knows
  * which thumbnail the pointer is on, and gives this box a moment to be entered.
  */
 import {

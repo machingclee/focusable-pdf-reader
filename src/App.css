@@ -637,29 +637,6 @@ button:disabled {
   background: var(--neutral);
 }
 
-.recents-picker {
-  display: flex;
-  align-items: center;
-  flex: 0 1 auto;
-  min-width: 0;
-  padding: 0 6px;
-  color: var(--muted);
-  font-size: 1em;
-}
-
-.recents-picker select {
-  flex: 0 1 auto;
-  width: min(96px, 16vw);
-  min-width: 0;
-  max-width: min(96px, 16vw);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  outline: none;
-}
-
 /* The error is the only thing here allowed to shrink, so "13 / 424" is never
    clipped, no matter how long the backend message is. */
 .status-error {
@@ -763,7 +740,8 @@ button:disabled {
   border-radius: 3px;
 }
 
-.thumbs-resizer {
+.thumbs-resizer,
+.pdf-documents-resizer {
   position: absolute;
   top: 0;
   right: -3px;
@@ -774,8 +752,41 @@ button:disabled {
 }
 
 .thumbs-resizer:hover,
-.thumbs-resizer:active {
+.thumbs-resizer:active,
+.pdf-documents-resizer:hover,
+.pdf-documents-resizer:active {
   background: color-mix(in srgb, var(--neutral) 45%, transparent);
+}
+
+/* The library, standing where the pages rail stands. Same tray as the Dashboard's
+   documents column, with the backend's status line at its foot — the line the
+   pages rail carried, so folding the pages away does not fold the health away.
+   The width is inline; half the workspace is as wide as it may look. */
+.pdf-documents-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  min-width: 240px;
+  max-width: 50%;
+  min-height: 0;
+  border-right: 1px solid var(--line);
+  background: var(--notes-tray);
+}
+
+.pdf-documents-pane.is-hidden {
+  display: none;
+}
+
+/* The column fills the frame. Its own max-width is for the Dashboard's split,
+   where it shares the tab with the notes; here the frame is the width. */
+.pdf-documents-pane > .notes-documents {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  min-height: 0;
+  border-right: 0;
 }
 
 .thumbs {
@@ -2029,19 +2040,11 @@ canvas[data-painting] {
   }
 }
 
-/* Past this the row genuinely cannot hold everything, so whole controls step
-   aside instead of being clipped at the right edge: the blur slider first
-   (strip height is on `]` / `[` and a band edge drag, so it costs nothing to
-   hide), then the recents picker, which Open PDF / drag-and-drop already
-   cover. */
+/* Past this the row genuinely cannot hold everything, so the blur slider steps
+   aside instead of being clipped at the right edge. Strip height is on `]` / `[`
+   and a band edge drag, so hiding the slider costs nothing. */
 @media (max-width: 1150px) {
   .strip-control.strip-blur {
-    display: none;
-  }
-}
-
-@media (max-width: 1000px) {
-  .recents-picker {
     display: none;
   }
 }
@@ -2068,10 +2071,6 @@ canvas[data-painting] {
 }
 
 @media (max-width: 720px) {
-  .recents-picker {
-    display: none;
-  }
-
   .strip-readout {
     display: none;
   }
@@ -2436,6 +2435,132 @@ canvas[data-painting] {
    (see `ViewerWindow`), so a hidden field cannot keep the keyboard. */
 .pdf-view.is-hidden {
   display: none;
+}
+
+/* The open PDFs, under the PDF view's toolbar and nowhere else. The Dashboard
+   is a different column of the window, so this strip is not in it. The row is
+   flush with the toolbar: no gap above a tab, and no edge between tabs — the
+   close control is what ends one and starts the next. A long list scrolls
+   sideways rather than wrapping, so the page under it does not jump when
+   another document is opened. */
+.pdf-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: stretch;
+  gap: 0;
+  min-width: 0;
+  height: 30px;
+  margin: 0;
+  padding: 0;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+}
+
+.pdf-tab {
+  display: flex;
+  align-items: stretch;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 220px;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  /* Dark glass: the fill stays on the app's darkest rung, thin enough that the
+     page behind the row still reads through a heavy blur. */
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(85px);
+  -webkit-backdrop-filter: blur(85px);
+  color: var(--muted);
+  cursor: grab;
+  transition: background-color 300ms ease, color 300ms ease;
+}
+
+.pdf-tab.is-active {
+  background: var(--bg-elev);
+  color: var(--text);
+  cursor: default;
+}
+
+/* A hover lifts the tab the pointer is on, a full rung above the open tab, so
+   the one under the pointer is the brighter of the two. The overlay is outside
+   this row. */
+.pdf-tabs .pdf-tab:hover,
+.pdf-tabs .pdf-tab.is-active:hover {
+  background: var(--bg-elev-2);
+  color: var(--text);
+}
+
+/* From the second document on, the tabs share the row. Each grows and shrinks
+   by the same flex, so two of them split it and a longer list keeps splitting
+   it rather than sitting at a fixed width with empty space beside them. */
+.pdf-tabs.is-spread .pdf-tab {
+  flex: 1 1 0;
+  max-width: none;
+}
+
+/* The overlay is lifted out of the row, so the row's flex no longer gives it a
+   width and the default cap would shrink it to the label. The overlay's own
+   wrapper is already the dragged tab's box; this fills that box, fill included,
+   so the preview is the tab that left the row. Off the row it is its own piece:
+   the corner rounds, and a short shadow lifts it off the page. The shadow is
+   not paired with overflow, which would clip it. */
+.pdf-tab.pdf-tab-overlay {
+  flex: none;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
+  cursor: grabbing;
+}
+
+.pdf-tab-face {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  /* The same inset on both sides. The close control sits in the right inset,
+     out of the line, so a short name is centered on the tab and a long one
+     ellipsises before it reaches the control. */
+  padding: 0 26px;
+}
+
+.pdf-tab-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pdf-tab-close {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+
+.pdf-tab-close:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--text);
 }
 
 /* ─── Dashboard tab ─────────────────────────────────────────────────────────── */

@@ -3,6 +3,7 @@ import {
   draftOwnsKey,
   panelShortcut,
   pressSurface,
+  reopenTabShortcut,
   scrollHistoryShortcut,
   surfaceKeepsScrollHistory,
   type ShortcutKey,
@@ -54,6 +55,14 @@ describe("panelShortcut", () => {
     expect(panelShortcut(key({ code: "KeyM", metaKey: true, altKey: true, shiftKey: true }))).toBeNull();
   });
 
+  test("Command+Shift+T reopens the PDF tab closed last", () => {
+    expect(reopenTabShortcut(key({ code: "KeyT", metaKey: true, shiftKey: true }))).toBe(true);
+    expect(reopenTabShortcut(key({ code: "KeyT", ctrlKey: true, shiftKey: true }))).toBe(true);
+    expect(reopenTabShortcut(key({ code: "KeyT", metaKey: true }))).toBe(false);
+    expect(reopenTabShortcut(key({ code: "KeyT", metaKey: true, shiftKey: true, altKey: true }))).toBe(false);
+    expect(reopenTabShortcut(key({ code: "KeyB", metaKey: true, shiftKey: true }))).toBe(false);
+  });
+
   test("Option+Left and Option+Right walk the scroll marks", () => {
     expect(scrollHistoryShortcut(key({ code: "ArrowLeft", altKey: true }))).toBe(-1);
     expect(scrollHistoryShortcut(key({ code: "ArrowRight", altKey: true }))).toBe(1);
@@ -96,6 +105,7 @@ describe("pressSurface", () => {
   test("the docked column and the Dashboard's pane are the notes surfaces", () => {
     expect(pressSurface(targetIn(".doc-notes"))).toBe("notes");
     expect(pressSurface(targetIn(".notes"))).toBe("notes");
+    expect(pressSurface(targetIn(".pdf-documents-pane"))).toBe("notes");
   });
 
   test("the markdown popup and the event log are their own surfaces", () => {

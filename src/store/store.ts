@@ -2,6 +2,7 @@ import { configureStore } from "@reduxjs/toolkit";
 import appSlice from "./slices/appSlice";
 import viewerSlice from "./slices/viewerSlice";
 import documentSlice from "./slices/documentSlice";
+import pdfTabsSlice from "./slices/pdfTabsSlice";
 import panelsSlice from "./slices/panelsSlice";
 import searchSlice from "./slices/searchSlice";
 import { baseApi } from "./api/baseApi";
@@ -27,6 +28,7 @@ export const store = configureStore({
     app: appSlice.reducer,
     viewer: viewerSlice,
     document: documentSlice,
+    pdfTabs: pdfTabsSlice,
     panels: panelsSlice,
     search: searchSlice,
     [baseApi.reducerPath]: baseApi.reducer,

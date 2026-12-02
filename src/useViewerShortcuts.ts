@@ -5,7 +5,9 @@
  * scattered over the components that happen to care. From the top:
  *
  * 1. **The tab switch** — ⌘1 / ⌘2, which work from either tab and so come before
- *    the guard that keeps the viewer's shortcuts to the PDF tab.
+ *    the guard that keeps the viewer's shortcuts to the PDF tab. ⌘⇧T is with
+ *    them: it reopens the PDF tab closed last, and only while the PDF view is
+ *    the one on screen.
  * 2. **The markdown popup** — a note's, or a pin's **Edit with preview**. It is
  *    modal and holds writing nobody has saved, so Escape is left to the popup
  *    itself (its own search first, then its cancel) rather than claimed by a layer
@@ -58,6 +60,7 @@ import {
   draftOwnsKey,
   panelShortcut,
   pressSurface,
+  reopenTabShortcut,
   scrollHistoryShortcut,
   surfaceKeepsScrollHistory,
 } from "./shortcuts";
@@ -115,6 +118,8 @@ export type ViewerShortcutOptions = {
   revealNotesWindow: () => void;
   /** Opening. */
   openWithPicker: () => void;
+  /** ⌘⇧T: the PDF tab closed last, while the PDF view is on screen. */
+  reopenClosedTab: () => void;
   /** The strip's height and the band's nudges, read without a render. */
   stripHeightRef: RefObject<number>;
   zoomRef: RefObject<number>;
@@ -155,6 +160,7 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
     toggleNotesPanel,
     revealNotesWindow,
     openWithPicker,
+    reopenClosedTab,
     stripHeightRef,
     zoomRef,
     toggleHighlightPenRef,
@@ -172,6 +178,22 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
       if (meta && (event.key === "1" || event.key === "2")) {
         event.preventDefault();
         switchView(event.key === "1" ? "pdf" : "dashboard");
+        return;
+      }
+      // The PDF view's own tabs. The Dashboard has none, so the chord is the
+      // viewer's only while that view is up. A note dialog is holding writing,
+      // and pulling another PDF out from under it would throw the writing away.
+      if (reopenTabShortcut({
+        code: event.code,
+        metaKey: event.metaKey,
+        ctrlKey: event.ctrlKey,
+        altKey: event.altKey,
+        shiftKey: event.shiftKey,
+      })) {
+        if (view !== "pdf" || document.querySelector(".note-backdrop")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        reopenClosedTab();
         return;
       }
       /* A markdown popup — the notes column's, or a pin's **Edit with preview** —
@@ -268,9 +290,13 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
         const keptByEditor = escapeKeptByEditor({
           noteDialogOpen: Boolean(document.querySelector(".note-backdrop")),
           typingInNotes:
-            isTypingTarget(event.target) && Boolean(target?.closest(".doc-notes, .notes")),
+            isTypingTarget(event.target) &&
+            Boolean(target?.closest(".doc-notes, .notes, .pdf-documents-pane")),
         });
         if (keptByEditor) return;
+        // The documents column's page preview is the layer in front. Its own
+        // listener closes it; this press must not also put the page's overlays away.
+        if (document.querySelector(".notes-doc-preview")) return;
         // Only claim the key when the press actually closed something.
         if (closeOverlays()) event.preventDefault();
         return;
@@ -287,7 +313,8 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
         const keptByEditor = escapeKeptByEditor({
           noteDialogOpen: Boolean(document.querySelector(".note-backdrop")),
           typingInNotes:
-            isTypingTarget(event.target) && Boolean(target?.closest(".doc-notes, .notes")),
+            isTypingTarget(event.target) &&
+            Boolean(target?.closest(".doc-notes, .notes, .pdf-documents-pane")),
         });
         if (keptByEditor) return;
         // The page preview is the layer in front of the log. Its own listener
@@ -350,7 +377,7 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
       /* The docked columns own their keyboards the same way: typing a request id
          into the event log must not also toggle focus mode or the pages rail, and
          its own controls are what answer the keys pressed inside it. */
-      if (target?.closest(".doc-notes, .notes, .note-backdrop, .event-log-panel")) return;
+      if (target?.closest(".doc-notes, .notes, .pdf-documents-pane, .note-backdrop, .event-log-panel")) return;
 
       if (view !== "pdf") return;
 
@@ -506,6 +533,7 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
     search.openSearch,
     openWithPicker,
     pdf,
+    reopenClosedTab,
     revealNotesWindow,
     search.open,
     setStripHeight,

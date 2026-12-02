@@ -74,6 +74,15 @@ export type PdfDocumentSessionOptions = {
   onClosed: () => void;
   /** A fit-width zoom, applied through the viewer's own zoom. */
   setZoom: (zoom: number) => void;
+  /**
+   * The library accepted these documents, and the first of them is about to be
+   * shown.
+   *
+   * This is what opens them as tabs. It runs only after the import has answered,
+   * so a file the library refuses never becomes a tab, and the PDF already on
+   * screen stays up.
+   */
+  onImported?: (documents: PdfDocumentWithNotes[]) => void;
 };
 
 export type PdfDocumentSession = {
@@ -113,6 +122,7 @@ export function usePdfDocumentSession({
   onOpened,
   onClosed,
   setZoom,
+  onImported,
 }: PdfDocumentSessionOptions): PdfDocumentSession {
   const dispatch = useAppDispatch();
   const recents = useAppSelector(selectRecents);
@@ -130,6 +140,8 @@ export function usePdfDocumentSession({
   const [restoreTick, setRestoreTick] = useState(0);
 
   const [importDocument] = pdfDocumentApi.endpoints.importDocument.useMutation();
+  const onImportedRef = useRef(onImported);
+  onImportedRef.current = onImported;
 
   const setBusy = (value: boolean) => dispatch(busyChanged(value));
   const setError = (message: string | null) => dispatch(errorReported(message));
@@ -266,9 +278,10 @@ export function usePdfDocumentSession({
    * a legacy document's path changes during the open, so the caller cannot
    * compare paths itself.
    *
-   * The previous document is taken off the screen before the request. The pages,
-   * the notes column and the badges all read local state, so leaving them up
-   * would keep showing the old file while the library answers.
+   * The document already on screen stays up while the library answers. Taking it
+   * down first left a failed open with nothing on screen, and a tab for the PDF
+   * the reader was still in. The replacement happens when the new bytes are
+   * ready (`loadFromBytes`); a refusal leaves the current PDF where it was.
    */
   const openViaLibrary = useCallback(
     async (sourcePath: string | string[], name?: string): Promise<boolean> => {
@@ -280,7 +293,6 @@ export function usePdfDocumentSession({
       const singleName = sourcePaths.length === 1 ? name : undefined;
       const seq = ++openSeq.current;
       const stillCurrent = () => openSeq.current === seq;
-      closePdf();
       setBusy(true);
       setError(null);
 
@@ -326,10 +338,11 @@ export function usePdfDocumentSession({
         setBusy(false);
         return false;
       }
+      onImportedRef.current?.(documents);
       await openFromPath(document.file_path, document.name, stillCurrent);
       return stillCurrent() && openedFile.current?.path === document.file_path;
     },
-    [closePdf, forgetRecent, importDocument, openFromPath],
+    [forgetRecent, importDocument, openFromPath],
   );
 
   const openWithPicker = useCallback(async () => {

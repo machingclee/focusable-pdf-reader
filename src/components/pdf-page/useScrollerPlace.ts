@@ -73,7 +73,7 @@ export type ScrollerPlaceOptions = {
   /** Report the page the reader is on. */
   onPageShown: (page: number) => void;
   /** Re-measure when the page area's shape changes under the pages. */
-  relayout: { zoom: number; railOpen: boolean; railWidth: number };
+  relayout: { zoom: number; railOpen: boolean; railWidth: number; sideWidth: number };
   /**
    * The reading band as a mark should remember it, or null when it is not drawn.
    *
@@ -139,7 +139,8 @@ export function useScrollerPlace({
   }, []);
 
   // The page being read: recomputed on every scroll frame, and whenever the
-  // geometry under it changes (zoom, layout, rail).
+  // geometry under it changes (zoom, layout, the pages rail, or the documents
+  // column standing in its place).
   useEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller || !pdf) return;
@@ -227,6 +228,7 @@ export function useScrollerPlace({
     pdf,
     relayout.railOpen,
     relayout.railWidth,
+    relayout.sideWidth,
     relayout.zoom,
     scrollerRef,
   ]);

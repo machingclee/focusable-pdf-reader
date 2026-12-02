@@ -35,6 +35,17 @@ export type ViewerState = {
   railOpen: boolean;
   /** How wide the rail is while it is open, in px. */
   railWidth: number;
+  /**
+   * The documents column is standing where the pages rail stands.
+   *
+   * The toolbar's Documents button opens it. While it is open the rail is not
+   * drawn: this column is the library — folders, tags, the documents themselves —
+   * and the pages come back when it closes. It is the Dashboard's documents
+   * column without that tab's list of notes.
+   */
+  documentsOpen: boolean;
+  /** How wide that column is, in px. */
+  documentsWidth: number;
   /** The reading strip's height, in PDF points. */
   stripHeight: number;
   /** The blur the veil outside the strip wears, in px. */
@@ -52,6 +63,11 @@ export type ViewerState = {
 export const MIN_RAIL = 132;
 export const MAX_RAIL = 360;
 export const DEFAULT_RAIL = 176;
+/** Narrowest the documents column keeps: a name, its tags, and the folder heading. */
+export const MIN_DOCUMENTS_PANEL = 240;
+/** Widest it may be dragged, before the window's own half cuts it shorter. */
+export const MAX_DOCUMENTS_PANEL = 560;
+export const DEFAULT_DOCUMENTS_PANEL = 320;
 export const MIN_STRIP = 10;
 export const MAX_STRIP = 640;
 export const DEFAULT_STRIP = 160;
@@ -80,6 +96,8 @@ export function initialViewerState({
     currentPage: 1,
     railOpen,
     railWidth: DEFAULT_RAIL,
+    documentsOpen: false,
+    documentsWidth: DEFAULT_DOCUMENTS_PANEL,
     stripHeight: clamp(stripHeight, MIN_STRIP, MAX_STRIP),
     stripBlur: clamp(stripBlur, MIN_BLUR, MAX_BLUR),
     focusMode: false,
@@ -127,6 +145,19 @@ const viewerSlice = createSlice({
     },
     railWidthChanged(state, action: PayloadAction<number>) {
       state.railWidth = clamp(Math.round(action.payload), MIN_RAIL, MAX_RAIL);
+    },
+    documentsPanelToggled(state) {
+      state.documentsOpen = !state.documentsOpen;
+    },
+    documentsPanelOpened(state, action: PayloadAction<boolean>) {
+      state.documentsOpen = action.payload;
+    },
+    documentsPanelWidthChanged(state, action: PayloadAction<number>) {
+      state.documentsWidth = clamp(
+        Math.round(action.payload),
+        MIN_DOCUMENTS_PANEL,
+        MAX_DOCUMENTS_PANEL,
+      );
     },
     stripHeightChanged(state, action: PayloadAction<number>) {
       state.stripHeight = clamp(Math.round(action.payload), MIN_STRIP, MAX_STRIP);
@@ -199,6 +230,9 @@ export const {
   railToggled,
   railOpened,
   railWidthChanged,
+  documentsPanelToggled,
+  documentsPanelOpened,
+  documentsPanelWidthChanged,
   stripHeightChanged,
   stripBlurChanged,
   focusModeChanged,
@@ -221,6 +255,8 @@ export const selectPageLayout = (state: WithViewer) => state.viewer.pageLayout;
 export const selectCurrentPage = (state: WithViewer) => state.viewer.currentPage;
 export const selectRailOpen = (state: WithViewer) => state.viewer.railOpen;
 export const selectRailWidth = (state: WithViewer) => state.viewer.railWidth;
+export const selectDocumentsOpen = (state: WithViewer) => state.viewer.documentsOpen;
+export const selectDocumentsWidth = (state: WithViewer) => state.viewer.documentsWidth;
 export const selectStripHeight = (state: WithViewer) => state.viewer.stripHeight;
 export const selectStripBlur = (state: WithViewer) => state.viewer.stripBlur;
 export const selectFocusMode = (state: WithViewer) => state.viewer.focusMode;

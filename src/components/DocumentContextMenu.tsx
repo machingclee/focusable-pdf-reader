@@ -1,8 +1,9 @@
 /**
  * The right-click menu for a row in the Notes document list.
  *
- * Open PDF makes that document the one on screen. Open PDF in new window opens
- * it beside this one, in a viewer of its own, leaving what is already on screen
+ * Open PDF opens that document as a tab in the PDF view. A document already
+ * open is shown, not opened a second time. Open PDF in new window opens it
+ * beside this one, in a viewer of its own, leaving what is already on screen
  * exactly where it is. Rename closes the menu and the row replaces its name with
  * the field. Edit tags opens the assignment popover. Copy tags and Paste tags
  * move a tag set from one document to another: a paste is an overwrite, so the
@@ -29,7 +30,7 @@ export type DocumentContextMenuProps = {
    * that document's.
    */
   pasteSource: string | null;
-  /** Show this document's PDF in the viewer. */
+  /** Open this document as a tab in the PDF view. */
   onOpen: () => void;
   /**
    * Open this document in a viewer window of its own, or undefined when this
