@@ -335,7 +335,7 @@ export function StripThumbnail({
      *
      * A card with no box has nothing to paint into, and its corners all measure zero
      * — which the reach check below reads as "in the window". That is the card of a
-     * hidden tab: the Dashboard stays mounted behind the PDF view (see `DashboardTab`),
+     * hidden tab: the Library stays mounted behind the PDF view (see `LibraryTab`),
      * and asking there would put a screenful of hidden rows through pdf.js at the
      * width floor. Nothing is claimed; both observers below ask again when the tab is
      * shown.
@@ -404,8 +404,8 @@ export function StripThumbnail({
         if (eager) want();
         return;
       }
-      // A card with no box is not being resized: the Dashboard tab it lives in is
-      // hidden behind the PDF view (it stays mounted, see `DashboardTab`), and the
+      // A card with no box is not being resized: the Library tab it lives in is
+      // hidden behind the PDF view (it stays mounted, see `LibraryTab`), and the
       // floor `targetWidthFor` would answer with is not a width to lay this band
       // out at. The observer fires again — with the real width — when the tab comes
       // back, so nothing is missed and nothing is painted twice.

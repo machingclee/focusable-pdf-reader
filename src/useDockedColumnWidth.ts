@@ -87,7 +87,7 @@ export function useDockedColumnWidth({
    * this number holds still while the column is dragged, opened or closed, and
    * why the ceiling means the same thing in all three.
    *
-   * `null` when the viewer is not on screen to measure — the Dashboard tab hides it —
+   * `null` when the viewer is not on screen to measure — the Library tab hides it —
    * in which case callers leave a width alone rather than clamping it against a
    * box nobody can see.
    */

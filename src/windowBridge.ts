@@ -287,6 +287,54 @@ export async function getMainWindow(): Promise<WebviewWindow | null> {
   return WebviewWindow.getByLabel(MAIN_LABEL);
 }
 
+/**
+ * Close the window the reader is looking at.
+ *
+ * The app menu belongs to the app, not to a window: an item's action runs in the
+ * webview that installed the menu, which is the full window that came forward
+ * last. That is not always the window in front — a notes column popped out, a
+ * viewer opened on a passage and a document opened in a window of its own all
+ * come forward without ever installing a menu — so "Close Window" asks which
+ * window has the focus rather than assuming it is this one.
+ *
+ * A predefined `CloseWindow` item would answer the same question natively. This
+ * app builds the item itself so the window's chord can be ⇧⌘W: ⌘W closes the PDF
+ * tab on screen (`closeCommand.ts`), and that only works while no menu item
+ * claims the key. A predefined item cannot be given another accelerator from the
+ * webview.
+ *
+ * Returns whether a window was closed. Outside Tauri there is nothing to close.
+ */
+export async function closeFocusedWindow(): Promise<boolean> {
+  if (!isTauri()) return false;
+  const own = getCurrentWebviewWindow();
+  const target = (await isFocused(own)) ? own : await firstFocusedWindow(own.label);
+  if (!target) return false;
+  try {
+    await target.close();
+    return true;
+  } catch (cause) {
+    // A window on its way out can refuse; nothing else is left to do about it.
+    console.error(cause);
+    return false;
+  }
+}
+
+/** `isFocused`, answered false rather than thrown for a window that has gone. */
+async function isFocused(win: WebviewWindow): Promise<boolean> {
+  return win.isFocused().catch(() => false);
+}
+
+/** The one window other than `ownLabel` that has the focus, if any. */
+async function firstFocusedWindow(ownLabel: string): Promise<WebviewWindow | null> {
+  const windows = await WebviewWindow.getAll().catch(() => []);
+  for (const win of windows) {
+    if (win.label === ownLabel) continue;
+    if (await isFocused(win)) return win;
+  }
+  return null;
+}
+
 /** Emit to one window by label; resolves without a bridge. */
 export function emitToWindow<T>(label: string, event: string, payload: T): Promise<void> {
   if (!isTauri()) return Promise.resolve();
@@ -726,7 +774,7 @@ export function publishViewerDocument(filePath: string | null): void {
  * happens to have the same file. A list read *beside* a page passes it — a card in
  * the column of the open PDF, a nested note inside one — so all of those are
  * answered by the same rule. A host that is not reading beside the page leaves it
- * off: the Dashboard tab, which is a place to browse the library rather than the
+ * off: the Library tab, which is a place to browse the library rather than the
  * document on screen, always has a passage shown away from itself (see
  * `showPassageInViewer`).
  *
@@ -836,7 +884,7 @@ export function showAnnotationInViewerWindow(
  * - `here` — the window the click came from has the passage's document, so the passage
  *   is shown in it. That is the ordinary case for the notes column of a PDF the reader
  *   is looking at, for a nested note or pin pointing into the same document, and for
- *   the Dashboard listing the document already on screen.
+ *   the Library listing the document already on screen.
  * - `shown` — a viewer subwindow that has that document was told to stand on the
  *   passage, and brought forward.
  * - `opened` — no window had the document, so one was opened on the passage.
@@ -886,7 +934,7 @@ export function samePassageDocument(
 /**
  * Show a passage where its document already is.
  *
- * A note *preview* — the page picture on a card, in the Dashboard's strips pane, in
+ * A note *preview* — the page picture on a card, in the Library's strips pane, in
  * the docked column or in the popped-out column — a `[note:<id>]` reference nested
  * inside another note, and an `[annotation:<id>]` reference nested in a note or in a
  * pin all come through here, and they all follow one rule, the document's:
@@ -900,16 +948,16 @@ export function samePassageDocument(
  *   into one PDF stays in one window instead of gathering a window per click.
  * - **A document nobody has** — one window is opened on the passage.
  *
- * `selfMayAnswer: false` is the Dashboard tab's answer, and it is the same for a
+ * `selfMayAnswer: false` is the Library tab's answer, and it is the same for a
  * note, for a nested note inside one and for the pin a chip in one names: browsing
  * the library is not reading the document in the window, so a click there is shown
  * *beside* the tab rather than taking the tab away to the PDF view. The document in
  * front of the reader is not an answer then — not even for a passage of it, which
- * would otherwise pull the reader out of the Dashboard and look exactly like the
+ * would otherwise pull the reader out of the Library and look exactly like the
  * gestures disagreeing.
  *
  * A **subwindow** is the one exception, and it is not really one: a subwindow that
- * has the document *is* that document's window, so a click made inside its Dashboard
+ * has the document *is* that document's window, so a click made inside its Library
  * is answered by raising it and standing on the passage. Excluding it would open a
  * second window on the same PDF, and a PDF is never given two.
  *
@@ -926,7 +974,7 @@ export async function showPassageInViewer(request: {
   /**
    * Whether the window the click came from may show the passage itself.
    *
-   * Default true, the list-beside-the-page answer. The Dashboard passes false so a
+   * Default true, the list-beside-the-page answer. The Library passes false so a
    * click there opens a window of its own whatever document the click names — with
    * the subwindow exception described above, so a PDF never ends up with two.
    */

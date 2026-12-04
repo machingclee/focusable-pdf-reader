@@ -158,10 +158,10 @@ export function useStageZoom({
     const height = stage.clientHeight;
     measure(width, height);
     /* Nothing to scale: no document, or a viewer that is not on screen — the
-       Dashboard hides it, so its width reads as zero.
+       Library hides it, so its width reads as zero.
 
        The width the page was last laid out for is *not* overwritten in that case.
-       The log can be raised from the Dashboard, and coming back to the PDF tab has
+       The log can be raised from the Library, and coming back to the PDF tab has
        to scale against the width the page still has on that tab's books: the column
        took its room while nobody was looking, so the page keeps its share exactly as
        it would have if the column had been raised with the page on screen.

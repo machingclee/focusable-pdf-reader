@@ -33,7 +33,7 @@ import { WindowControls } from "./components/WindowControls";
 import { PATHLESS_NOTES_MESSAGE } from "./notesPanel";
 import { saveNotesWindowRect } from "./notesWindowGeometry";
 import { highlightSessionKey } from "./stripHighlight";
-import { panelShortcut } from "./shortcuts";
+import { closeTabShortcut, panelShortcut } from "./shortcuts";
 import { useHistoryShortcuts } from "./useHistoryShortcuts";
 import { useWindowChromeInset } from "./useWindowChromeInset";
 import { invalidateEveryTag } from "./store/cacheStale";
@@ -284,16 +284,19 @@ function useWindowGeometryPersistence() {
 }
 
 /**
- * ⌘⌥B is the column's own chord in the main window; in one of these windows it
- * closes the window, the same way the traffic light does.
+ * Two chords close this window, the same way the traffic light does: ⌘W, which is
+ * what the window's own chord means in this app, and ⌘⌥B, the column's chord in
+ * the main window — popping the column out here and pressing it again is how a
+ * reader who popped it out expects to put it back.
  *
  * ⌘⌥⇧B — the main window's "in a window of their own" — is deliberately left
  * alone here: these notes *are* that window, so there is nothing to pop out and
  * nothing to raise.
  *
- * The note dialog uses the same ⌘⌥B chord for its preview pane. The dialog is
- * recognised by being open: its preview pane takes no focus, so the press
- * often starts on the body rather than inside the dialog.
+ * A note dialog uses the same ⌘⌥B chord for its preview pane, and answers ⌘W
+ * itself, where the chord means "cancel". The dialog is recognised by being open:
+ * its preview pane takes no focus, so the press often starts on the body rather
+ * than inside the dialog.
  */
 function useCloseShortcut() {
   useEffect(() => {
@@ -305,7 +308,8 @@ function useCloseShortcut() {
         event.stopPropagation();
         return;
       }
-      if (panelShortcut(event) !== "notes-panel") return;
+      const closing = closeTabShortcut(event) || panelShortcut(event) === "notes-panel";
+      if (!closing) return;
       if (document.querySelector(".note-backdrop")) return;
       event.preventDefault();
       event.stopPropagation();

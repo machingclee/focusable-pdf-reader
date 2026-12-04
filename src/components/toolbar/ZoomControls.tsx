@@ -1,12 +1,17 @@
 /**
- * What the page is shown at, and the find box that looks through it: the page
- * layout, the zoom steppers and readout, Fit, and Find.
+ * What the page is shown at: the page layout, the zoom steppers and readout, and
+ * Fit.
  *
  * The steppers are icons rather than the `−` / `+` characters: a glyph sits on
  * the font's baseline in whatever width the font gives it, so the two halves of
  * one control were different sizes and neither was centred in its square. A 15px
  * stroked icon is the same mark in both, inside the row's own pill height
  * (`.zoom-step`).
+ *
+ * Find is not here. ⌘F opens the box (and the Edit menu's Find, Find Next and
+ * Find Previous do the same by accelerator), so a button would only be a second
+ * way to do what the chord already does — and there is nothing for it to say:
+ * the box is on screen or it is not.
  *
  * The layout and the readout are the viewer slice's; the moves are commands,
  * because each one measures the page area before it changes anything.
@@ -16,7 +21,6 @@ import { PageLayoutMenu } from "../PageLayoutMenu";
 import { useAppSelector } from "../../store/hooks";
 import { selectPageCount } from "../../store/slices/documentSlice";
 import { selectPageLayout, selectZoom } from "../../store/slices/viewerSlice";
-import { selectSearchOpen } from "../../store/slices/searchSlice";
 import { useViewerCommands } from "../app/viewerCommands";
 import { ZOOM_STEP } from "../../viewerLimits";
 
@@ -24,8 +28,7 @@ export function ZoomControls() {
   const enabled = useAppSelector(selectPageCount) > 0;
   const layout = useAppSelector(selectPageLayout);
   const zoom = useAppSelector(selectZoom);
-  const findOpen = useAppSelector(selectSearchOpen);
-  const { chooseLayout, zoomBy, fitWidth, openSearch } = useViewerCommands();
+  const { chooseLayout, zoomBy, fitWidth } = useViewerCommands();
 
   return (
     <div className="toolbar-cluster">
@@ -49,12 +52,6 @@ export function ZoomControls() {
       </button>
       <button className="ghost" onClick={() => fitWidth()} disabled={!enabled}>
         Fit
-      </button>
-      <button
-        className={findOpen ? "ghost active" : "ghost"}
-        onClick={() => openSearch()}
-      >
-        Find
       </button>
     </div>
   );

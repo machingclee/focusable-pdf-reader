@@ -1,5 +1,5 @@
 /**
- * The Dashboard tab's chrome row: the window's second drag surface, and the home
+ * The Library tab's chrome row: the window's second drag surface, and the home
  * of the controls that act on the backend rather than on a page — the flow
  * drawn, and the flow recorded.
  *
@@ -18,7 +18,7 @@
 import { Workflow } from "lucide-react";
 import { openEventStorming } from "./openEventStorming";
 
-export type DashboardToolbarProps = {
+export type LibraryToolbarProps = {
   /** The backend's own tools — the flow diagram and the event log — belong to a development build. */
   showBackendTools: boolean;
   eventLogOpen: boolean;
@@ -27,36 +27,41 @@ export type DashboardToolbarProps = {
   error: string | null;
 };
 
-export function DashboardToolbar({
+export function LibraryToolbar({
   showBackendTools,
   eventLogOpen,
   onToggleEventLog,
   error,
-}: DashboardToolbarProps) {
+}: LibraryToolbarProps) {
   return (
     <header className="toolbar" data-tauri-drag-region="deep">
-      <div className="toolbar-cluster">
-        {showBackendTools && (
-          <>
-            <button
-              className="ghost ghost-with-icon"
-              onClick={() => void openEventStorming()}
-              title="Open the event-storming diagram"
-            >
-              <Workflow size={14} aria-hidden />
-              Flow
-            </button>
-            <button
-              className={`ghost${eventLogOpen ? " active" : ""}`}
-              onClick={onToggleEventLog}
-              aria-pressed={eventLogOpen}
-              title="Event log — the backend's commands and events, beside the notes"
-            >
-              Events
-            </button>
-          </>
-        )}
-        {error && <span className="status-error">{error}</span>}
+      {/* The same centred group the PDF row uses: the two rows are one piece of
+          chrome, and a row whose controls hung off the left would step every time
+          the tab changed. */}
+      <div className="toolbar-main">
+        <div className="toolbar-cluster">
+          {showBackendTools && (
+            <>
+              <button
+                className="ghost ghost-with-icon"
+                onClick={() => void openEventStorming()}
+                title="Open the event-storming diagram"
+              >
+                <Workflow size={14} aria-hidden />
+                Flow
+              </button>
+              <button
+                className={`ghost${eventLogOpen ? " active" : ""}`}
+                onClick={() => onToggleEventLog()}
+                aria-pressed={eventLogOpen}
+                title="Event log — the backend's commands and events, beside the notes"
+              >
+                Events
+              </button>
+            </>
+          )}
+          {error && <span className="status-error">{error}</span>}
+        </div>
       </div>
     </header>
   );

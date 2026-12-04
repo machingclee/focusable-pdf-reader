@@ -1,8 +1,8 @@
 /**
- * The floating menu shell behind every right-click menu in the dashboard view.
+ * The floating menu shell behind every right-click menu in the library view.
  *
  * It renders through a portal, which is not incidental. These menus open from the
- * docked column, the Dashboard tab and the popped-out window, and every host brings
+ * docked column, the Library tab and the popped-out window, and every host brings
  * its own stacking context, its own scroll box and its own `overflow`. A menu left
  * inside a host is positioned and clipped against it — a transformed or filtered
  * ancestor, for one, becomes the containing block for `position: fixed` children

@@ -320,7 +320,7 @@ describe("which windows a note may be shown in", () => {
     ).toBe(false);
   });
 
-  test("a Dashboard click never answers itself, so it is a window or nothing", async () => {
+  test("a Library click never answers itself, so it is a window or nothing", async () => {
     // The tab's hard rule: anything clicked there — a note, a nested note, a pin's
     // chip — is shown in a window of its own, whatever document it names, even the
     // one already on screen. The web build has no second window, so the honest

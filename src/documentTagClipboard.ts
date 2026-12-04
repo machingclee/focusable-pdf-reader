@@ -11,10 +11,10 @@
  * reads it, and `clipboard.readText` in a webview needs a permission the app does
  * not ask for.
  *
- * Module state rather than a slice or a prop: the Dashboard tab is mounted only
+ * Module state rather than a slice or a prop: the Library tab is mounted only
  * while it is the tab on screen (`App` unmounts it when the reader steps back to
  * the PDF), and a copy has to outlive the menu that made it. One window's copy is
- * one window's paste, like the rest of the Dashboard's view state;
+ * one window's paste, like the rest of the Library's view state;
  * `store/api/targetOverride.ts` keeps its own seam the same way.
  */
 

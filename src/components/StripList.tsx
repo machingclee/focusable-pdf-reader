@@ -182,7 +182,7 @@ function EditorSlot({
  *
  * The node is moved — park to card, card to park — and a move loses the caret, so
  * the last thing focused inside it is kept here and given back once the node is in
- * its new home. Keyed by the node, so a second list (the Dashboard, the popped-out
+ * its new home. Keyed by the node, so a second list (the Library, the popped-out
  * window) keeps its own.
  */
 const holderFocus = new WeakMap<HTMLDivElement, HTMLElement>();
@@ -207,13 +207,13 @@ const MarkdownNoteEditor = lazy(() =>
 /**
  * The veil shown while the editor chunk (Monaco + KaTeX, several MB) arrives.
  *
- * It owns Escape for that window. The popup itself handles the key once it is up,
- * and the viewer has learned to leave an open popup alone — so without this, a
- * press during the first load would be claimed by nobody and do nothing, which
- * from the reader's side is a cancel key that ignores them.
+ * It owns Escape *and* ⌘W for that window. The popup itself handles the keys once
+ * it is up, and the viewer has learned to leave an open popup alone — so without
+ * this, a press during the first load would be claimed by nobody and do nothing,
+ * which from the reader's side is a cancel key that ignores them.
  */
 function NoteDialogLoading({ onCancel }: { onCancel: () => void }) {
-  useMarkdownShortcuts({ onEscape: onCancel });
+  useMarkdownShortcuts({ onEscape: onCancel, onClose: onCancel });
   return (
     <div className="note-backdrop" aria-busy="true">
       <div className="note-loading">Loading the note editor…</div>
@@ -232,8 +232,8 @@ export type StripListProps = {
   /**
    * Is this list the one on screen?
    *
-   * The Dashboard tab is hidden rather than unmounted behind the PDF view (see
-   * `DashboardTab`), so the list stays mounted too — and its menus, its new-folder
+   * The Library tab is hidden rather than unmounted behind the PDF view (see
+   * `LibraryTab`), so the list stays mounted too — and its menus, its new-folder
    * prompt, its card editor and its note dialog are portalled to the window's
    * body, out of reach of the `display: none` that hides the tab. They are put away
    * with the tab; the selection, the filters, the folded folders and the scroll are
@@ -301,7 +301,7 @@ export type StripListProps = {
    *
    * A host that registers the scroller owns its place, and the list then keeps no
    * offset of its own for that document (`notesListPlace.ts`): the two would fight
-   * over the same box. The Dashboard passes none, which is what makes its lists come
+   * over the same box. The Library passes none, which is what makes its lists come
    * back scrolled where the reader left them.
    */
   registerListScroller?: (node: HTMLDivElement | null) => void;
@@ -397,7 +397,7 @@ export function StripList({
    * The folds this list came back with, from the document's remembered place.
    *
    * The starting folds are the remembered ones rather than the empty default: the
-   * Dashboard mounts a fresh list for each document the rail selects, and the folds the
+   * Library mounts a fresh list for each document the rail selects, and the folds the
    * reader made a click ago have to come back with them. A document nobody has folded
    * in answers nothing, which is still the default of every group closed.
    *
@@ -503,7 +503,7 @@ export function StripList({
    * host that tracks the column's place (`useNotesScrollPlace`, the docked column's
    * history) and this list's memory. Both are told about the same element, but a list
    * the host is tracking keeps no offset of its own — recording one would overwrite the
-   * dashboard's memory with a scroll the reader made in a differently shaped column,
+   * library's memory with a scroll the reader made in a differently shaped column,
    * and restoring one would fight the place a step has just put that column at.
    */
   const attachListScroller = useCallback(
@@ -780,10 +780,10 @@ export function StripList({
    * The list does not answer this one itself, whichever document the note is in: the
    * answer is a window standing on that note's document, and a window belongs to the
    * host. Passing the reference up unchanged is what makes the gesture the same from
-   * every view — the docked column, the popped-out column and the Dashboard tab all
+   * every view — the docked column, the popped-out column and the Library tab all
    * reach the same function — and because the host decides, note X₁ of PDF X pointing
    * at a note of PDF Y is answered the way that host answers any note: the column
-   * shows it in a window on Y, and the Dashboard opens one, even when Y is the PDF the
+   * shows it in a window on Y, and the Library opens one, even when Y is the PDF the
    * window already has open.
    */
   const showReferencedNote = useCallback(

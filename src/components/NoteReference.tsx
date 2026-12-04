@@ -25,7 +25,7 @@
  * Where a list is on screen, the reference is also a way there: clicking it asks
  * its host to show that note. The docked column's host shows it where its document
  * is — the column's card marked and scrolled to when the passage points into the PDF
- * being read, a viewer window on it otherwise — and the Dashboard tab's host always
+ * being read, a viewer window on it otherwise — and the Library tab's host always
  * opens a window, because browsing the library is not reading the page and a click
  * there must not turn the tab into the PDF view. The request travels down as
  * `NoteScope.revealNote`; where no host can answer (the note popup's preview) the

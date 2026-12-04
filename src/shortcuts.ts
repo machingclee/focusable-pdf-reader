@@ -22,7 +22,8 @@ export type ShortcutKey = {
 /**
  * Which panel shortcut this keystroke is, or null.
  *
- * - ⌘B shows the documents column and the Pages rail together, or hides both.
+ * - ⌘B turns the Pages rail on or off — the rail alone: the documents overlay
+ *   has its own button in the toolbar and is not part of this chord.
  * - ⌘⌥B toggles the "Notes of this PDF" column.
  * - ⌘⌥⇧B shows those notes in a window of their own — the column's pop-out
  *   button by another route.
@@ -43,12 +44,6 @@ export function panelShortcut(event: ShortcutKey): PanelShortcut | null {
 }
 
 /**
- * Which way ⌥← / ⌥→ walks the PDF's scroll marks, or null.
- *
- * Matched on `code`. Option remaps `key` on macOS, and a text field keeps the
- * chord for its own word-by-word movement. Command and Shift stay free.
- */
-/**
  * ⌘⇧T brings back the PDF tab that was closed last.
  *
  * Matched on `code`, like the other chords. Shift is required, Option is not:
@@ -59,6 +54,29 @@ export function reopenTabShortcut(event: ShortcutKey): boolean {
   return meta && event.shiftKey && !event.altKey && event.code === "KeyT";
 }
 
+/**
+ * ⌘W closes the PDF on screen — the window's active tab (`closeCommand.ts`).
+ *
+ * Matched on `code`, and Shift is left out on purpose: ⇧⌘W is the *window's*,
+ * the File menu's "Close Window", and the two chords must never be one press.
+ *
+ * ⌘W is in no menu at all, which is what lets the viewer see it: the system
+ * answers a menu item's key equivalent before the webview is asked for the key,
+ * so the `CloseWindow` item the File menu used to carry closed the window on the
+ * way past. The window's own chord is the shortcut with the Shift on it
+ * (`appMenu.ts` says why).
+ */
+export function closeTabShortcut(event: ShortcutKey): boolean {
+  const meta = event.metaKey || event.ctrlKey;
+  return meta && !event.altKey && !event.shiftKey && event.code === "KeyW";
+}
+
+/**
+ * Which way ⌥← / ⌥→ walks the PDF's scroll marks, or null.
+ *
+ * Matched on `code`. Option remaps `key` on macOS, and a text field keeps the
+ * chord for its own word-by-word movement. Command and Shift stay free.
+ */
 export function scrollHistoryShortcut(event: ShortcutKey): -1 | 1 | null {
   const meta = event.metaKey || event.ctrlKey;
   if (!event.altKey || meta || event.shiftKey) return null;
@@ -74,8 +92,8 @@ export type PressSurface = "page" | "notes" | "dialog" | "log";
  * Where a press started, as the page's own chords care about it.
  *
  * The viewer's columns are told apart by the class their container carries
- * (`.doc-notes` is the docked column, `.notes` the Dashboard's pane, and
- * `.pdf-documents-pane` the library standing in for the pages rail), the
+ * (`.doc-notes` is the docked column, `.notes` the Library's pane, and
+ * `.pdf-documents-pane` the library raised over the page), the
  * markdown popup by `.note-backdrop`, and the event log by its own panel. A press
  * on the page — or on anything outside those — started on the paper.
  */

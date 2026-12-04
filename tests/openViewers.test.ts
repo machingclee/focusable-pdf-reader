@@ -413,13 +413,13 @@ describe("referencePlacement", () => {
   });
 });
 
-describe("a click in the Dashboard", () => {
+describe("a click in the Library", () => {
   /*
    * The hard rule of that tab: every passage — a note, a nested note, a pin's chip —
    * is opened in a window of its own. It is where the library is browsed, not the
    * page being read, so the tab never answers a click itself — not even for the PDF
    * it happens to have open. The everyday case is the one that used to break: the
-   * reader has PDF Y up, browses PDF X's notes in the Dashboard, and follows note X₁'s
+   * reader has PDF Y up, browses PDF X's notes in the Library, and follows note X₁'s
    * nested reference to note Y₁. The reference names Y, which is open here, so the
    * click used to be answered "here" and pulled the tab into the PDF view. The rule
    * is about the document, not the kind of passage, so a chip naming a pin of Y is
@@ -474,7 +474,7 @@ describe("a click in the Dashboard", () => {
   });
 
   test("a subwindow never gets a second window on its own document", () => {
-    // The Dashboard tab exists in subwindows too. There the tab's own window *is*
+    // The Library tab exists in subwindows too. There the tab's own window *is*
     // that document's one window, so the click raises it and stands on the strip
     // rather than opening another copy of the same PDF — the rule that a PDF never
     // gets two subwindows outranks "the tab never answers itself".

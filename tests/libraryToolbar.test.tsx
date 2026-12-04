@@ -1,30 +1,30 @@
 /**
- * The Dashboard's chrome row, in both kinds of build.
+ * The Library's chrome row, in both kinds of build.
  *
  * A packaged build hides the backend's tools (the flow diagram and the event
  * log), so there are two things to hold at once: the buttons are gone, and the
  * row they sat in is not. The row is the window's second drag surface, its
- * height is what keeps the PDF view and the Dashboard level when the tab
+ * height is what keeps the PDF view and the Library level when the tab
  * changes, and it is where the next app-level control goes — none of which
  * depends on the buttons being drawn.
  *
  * The height itself is CSS, and it is the row's own rather than a pill's (see
  * `.toolbar`'s `min-height`): the row is drawn whether or not it has controls, and
- * a strut standing in for a hidden button is what used to leave the Dashboard's
+ * a strut standing in for a hidden button is what used to leave the Library's
  * row a couple of pixels shorter than the PDF's. So what can be checked here is
  * what the markup promises: a `.toolbar` row with a drag region in both builds, the
  * tools in a development one, and nothing at all in a packaged one.
  */
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DashboardToolbar } from "../src/components/dashboard/DashboardToolbar";
+import { LibraryToolbar } from "../src/components/library/LibraryToolbar";
 
 function renderRow(
   showBackendTools: boolean,
   { eventLogOpen = false, error = null }: { eventLogOpen?: boolean; error?: string | null } = {},
 ): string {
   return renderToStaticMarkup(
-    <DashboardToolbar
+    <LibraryToolbar
       showBackendTools={showBackendTools}
       eventLogOpen={eventLogOpen}
       onToggleEventLog={() => {}}
@@ -33,7 +33,7 @@ function renderRow(
   );
 }
 
-describe("DashboardToolbar", () => {
+describe("LibraryToolbar", () => {
   test("a development build shows the backend's tools", () => {
     const html = renderRow(true);
     expect(html).toContain(">Flow<");

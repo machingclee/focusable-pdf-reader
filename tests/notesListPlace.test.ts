@@ -1,5 +1,5 @@
 /**
- * Where one document's notes list was left, as the Dashboard's remount reads it back.
+ * Where one document's notes list was left, as the Library's remount reads it back.
  *
  * Two silent failures are what these cases are about. A memory that answered the wrong
  * document's folds would open someone else's folders, and one that handed back the set

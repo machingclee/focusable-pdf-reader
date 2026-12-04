@@ -14,7 +14,7 @@ describe("windowChromeEnd", () => {
   });
 
   test("a hidden row does not pull the edge back up", () => {
-    // The PDF toolbar stays mounted while the Dashboard is showing, with no
+    // The PDF toolbar stays mounted while the Library is showing, with no
     // box. Counting it would report 0 and the veil would cover the strip again.
     expect(
       windowChromeEnd([

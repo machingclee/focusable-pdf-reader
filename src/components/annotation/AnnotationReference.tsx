@@ -9,7 +9,7 @@
  * reading line and rings it once; that request travels down as
  * `NoteScope.revealAnnotation`, exactly the way a nested note's click travels as
  * `revealNote`. Whichever host answers it follows the same rule the note reference
- * gets — the pin is shown where its document is — and the Dashboard tab, which
+ * gets — the pin is shown where its document is — and the Library tab, which
  * browses the library rather than reading a page, always has it shown in a window of
  * its own instead of being taken to the PDF view.
  *

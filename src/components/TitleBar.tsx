@@ -1,7 +1,8 @@
+import { OpenDocumentControls } from "./toolbar/OpenDocumentControls";
 import { WindowControls } from "./WindowControls";
 
 /**
- * Frameless window title strip, with the PDF / Dashboard switch at its right edge.
+ * Frameless window title strip, with the PDF / Library switch at its right edge.
  *
  * The native macOS title bar is turned off in `src-tauri/tauri.conf.json`
  * (`titleBarStyle: "Overlay"` + `hiddenTitle: true`): the window keeps its
@@ -33,11 +34,23 @@ import { WindowControls } from "./WindowControls";
  * `src-tauri/capabilities/default.json`. Remove either and the window silently
  * stops moving.
  *
- * Nothing else lives up here. The strip is window chrome — a name and a view
- * switch — so the controls that *do* something to the page or to the backend sit
- * in the toolbar below it, on the same row as Open PDF and Find. That row is a
- * drag surface on the same terms (see `App`), so the two rows read as one piece
- * of window furniture instead of as a grabbable sliver above a wall of buttons.
+ * The one control up here besides the view switch is Open PDF, at the strip's
+ * left end: the traffic lights already keep that end clear, and the documents
+ * library it raises is the app's door — the first thing a reader with nothing
+ * open is looking for (see `EmptyDocument`). It stands in the gutter they leave,
+ * to the right of the three buttons, rather than under it in the toolbar where it
+ * read as one more control on the page's row.
+ *
+ * The strip is the PDF view's shutter as well: that button belongs to the PDF
+ * view (the overlay it raises is drawn there), so the Library tab keeps its slot
+ * but not its button. The slot is kept so the centred title does not slide every
+ * time the tab is changed.
+ *
+ * Nothing else lives up here. The strip is window chrome — a name, the app's
+ * door and a view switch — so the controls that *do* something to the page or to
+ * the backend sit in the toolbar below it, beside Find. That row is a drag
+ * surface on the same terms (see `App`), so the two rows read as one piece of
+ * window furniture instead of as a grabbable sliver above a wall of buttons.
  *
  * Windows gets the same treatment from the other side: the window is created
  * undecorated (`tauri.windows.conf.json`, and `src-tauri/src/win32.rs` for what
@@ -54,11 +67,11 @@ import { WindowControls } from "./WindowControls";
  * of the platform flag (it is what keeps that last 8px of frame down to 2px).
  */
 
-export type AppTab = "pdf" | "dashboard";
+export type AppTab = "pdf" | "library";
 
 const TABS: Array<{ id: AppTab; label: string }> = [
   { id: "pdf", label: "PDF" },
-  { id: "dashboard", label: "Dashboard" },
+  { id: "library", label: "Library" },
 ];
 
 export function TitleBar({
@@ -71,7 +84,11 @@ export function TitleBar({
   onTabChange: (tab: AppTab) => void;
 }) {
   return (
-    <div className="titlebar" data-tauri-drag-region="deep">
+    <div
+      className={`titlebar${tab === "pdf" ? "" : " is-library"}`}
+      data-tauri-drag-region="deep"
+    >
+      <OpenDocumentControls />
       <div className="titlebar-center">
         <span className="titlebar-title">{title}</span>
       </div>

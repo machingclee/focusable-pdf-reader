@@ -3,10 +3,11 @@
  *
  * One window, several documents: choosing a tab shows that PDF and the notes
  * that belong to it. A single open PDF has no strip. The strip is the PDF
- * view's — the Dashboard has no tabs.
+ * view's — the Library has no tabs.
  * A drag reorders them. The middle button, and the control at the tab's right
- * edge, close one. ⌘⇧T brings the closed ones back, last closed first; that
- * chord is the viewer's, not this strip's.
+ * edge, close one. ⌘W closes the one on screen — the same close, from the
+ * keyboard (`closeCommand.ts`). ⌘⇧T brings the closed ones back, last closed
+ * first; that chord is the viewer's, not this strip's.
  */
 import { useState } from "react";
 import {

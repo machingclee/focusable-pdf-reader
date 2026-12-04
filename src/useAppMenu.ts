@@ -2,10 +2,16 @@
  * The app menu's commands, installed into the window the reader is looking at.
  *
  * The menu itself belongs to the app, but its items act on a *window*: Open, New
- * Window, Undo, Redo, Find, Find Next, Find Previous. So each full window installs
- * the same menu, and installs it again whenever it comes forward — which is what
- * makes a command run in the window the reader is actually using rather than in
- * whichever one happened to be focused first.
+ * Window, Close Window, Undo, Redo, Find, Find Next, Find Previous. So each full
+ * window installs the same menu, and installs it again whenever it comes forward —
+ * which is what makes a command run in the window the reader is actually using
+ * rather than in whichever one happened to be focused first.
+ *
+ * Close Window is the one item that cannot lean on that rule. Its action runs in
+ * the webview that installed the menu, and the window in front need not be that
+ * one — a notes column popped out, or a viewer opened on a passage, is in front
+ * without having installed anything — so it closes the focused window instead of
+ * its own (`windowBridge.closeFocusedWindow`).
  *
  * Two windows stay out of it:
  *
@@ -30,6 +36,7 @@ import { isTauri } from "./windowBridge";
 export type AppMenuCommands = {
   open: () => void;
   newWindow: () => void;
+  closeWindow: () => void;
   undo: () => void;
   redo: () => void;
   find: () => void;
@@ -54,6 +61,7 @@ export function useAppMenu({ isWindowOfItsOwn, commands }: AppMenuOptions): void
       void installAppMenu({
         onOpen: () => newest.open(),
         onNewWindow: () => newest.newWindow(),
+        onCloseWindow: () => newest.closeWindow(),
         onUndo: () => newest.undo(),
         onRedo: () => newest.redo(),
         onFind: () => newest.find(),

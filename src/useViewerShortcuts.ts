@@ -4,10 +4,13 @@
  * The order is the design, so it is written as one list rather than as listeners
  * scattered over the components that happen to care. From the top:
  *
- * 1. **The tab switch** — ⌘1 / ⌘2, which work from either tab and so come before
- *    the guard that keeps the viewer's shortcuts to the PDF tab. ⌘⇧T is with
- *    them: it reopens the PDF tab closed last, and only while the PDF view is
- *    the one on screen.
+ * 1. **The window's tabs** — ⌘1 / ⌘2, which work from either tab and so come
+ *    before the guard that keeps the viewer's shortcuts to the PDF tab. ⌘⇧T is
+ *    with them: it reopens the PDF tab closed last, and only while the PDF view is
+ *    the one on screen. So is ⌘W, which puts away what is in front — the markdown
+ *    popup, the PDF tab on screen, or the window (`closeCommand.ts` holds the
+ *    order). A popup keeps the chord, so the viewer declines it and lets the press
+ *    through, the way it does for Escape.
  * 2. **The markdown popup** — a note's, or a pin's **Edit with preview**. It is
  *    modal and holds writing nobody has saved, so Escape is left to the popup
  *    itself (its own search first, then its cancel) rather than claimed by a layer
@@ -18,13 +21,13 @@
  * 4. **The pen's own surfaces** — a highlight's menu, then a stroke being drawn in
  *    another window (`highlightSessionKey`).
  * 5. **Escape as "one layer back"**, delegated to `closeOverlays` (whose order is
- *    `escapeDismiss.ts`). The Dashboard's Escape is its own branch: the log it can
+ *    `escapeDismiss.ts`). The Library's Escape is its own branch: the log it can
  *    raise is the only layer that tab has.
  * 6. **The page's own walking** — ⌥← / ⌥→, the scroll history. It is answered
  *    before the notes surfaces' guard below, because those surfaces are where a
  *    card click leaves the reader; a text field, the markdown popup and the event
  *    log still keep the chord and their keyboards (`shortcuts.ts`).
- * 7. **The notes surfaces' guard** — the docked column, the Dashboard, the markdown
+ * 7. **The notes surfaces' guard** — the docked column, the Library, the markdown
  *    popup and the event log own their keyboards: typing a note must not also zoom
  *    the page. Two chords still reach the viewer from inside the column (⌘⌥B and
  *    ⌘⌥⇧B), because they are how that column is raised and popped out.
@@ -57,6 +60,7 @@ import { isTypingTarget } from "./isTypingTarget";
 import { PLATFORM } from "./platform";
 import { pointerSpot } from "./pointerSpot";
 import {
+  closeTabShortcut,
   draftOwnsKey,
   panelShortcut,
   pressSurface,
@@ -102,9 +106,8 @@ export type ViewerShortcutOptions = {
   setAnnotationMode: (armed: boolean) => void;
   setHighlightMenu: (menu: null) => void;
   setEventLogOpen: (open: boolean) => void;
+  /** ⌘B, and `T` on the page: the pages rail, and nothing else. */
   toggleRail: () => void;
-  /** ⌘B: the documents column and the pages rail, shown together or hidden together. */
-  toggleSideColumns: () => void;
   setStripHeight: (pt: number) => void;
   /** Escape's one-layer-back order, and the find box it closes. */
   closeOverlays: () => boolean;
@@ -122,6 +125,12 @@ export type ViewerShortcutOptions = {
   openWithPicker: () => void;
   /** ⌘⇧T: the PDF tab closed last, while the PDF view is on screen. */
   reopenClosedTab: () => void;
+  /**
+   * ⌘W: the layer in front — the markdown popup, the PDF tab on screen, or the
+   * window (`closeCommand.ts` decides which). Returns whether the viewer claimed
+   * the press: a popup answers the chord itself, so it is declined.
+   */
+  closeOnCommandW: () => boolean;
   /** The strip's height and the band's nudges, read without a render. */
   stripHeightRef: RefObject<number>;
   zoomRef: RefObject<number>;
@@ -151,7 +160,6 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
     setHighlightMenu,
     setEventLogOpen,
     toggleRail,
-    toggleSideColumns,
     setStripHeight,
     closeOverlays,
     eventLogOpen,
@@ -164,6 +172,7 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
     revealNotesWindow,
     openWithPicker,
     reopenClosedTab,
+    closeOnCommandW,
     stripHeightRef,
     zoomRef,
     toggleHighlightPenRef,
@@ -180,10 +189,10 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
       // below that keeps the viewer's own shortcuts to the PDF tab.
       if (meta && (event.key === "1" || event.key === "2")) {
         event.preventDefault();
-        switchView(event.key === "1" ? "pdf" : "dashboard");
+        switchView(event.key === "1" ? "pdf" : "library");
         return;
       }
-      // The PDF view's own tabs. The Dashboard has none, so the chord is the
+      // The PDF view's own tabs. The Library has none, so the chord is the
       // viewer's only while that view is up. A note dialog is holding writing,
       // and pulling another PDF out from under it would throw the writing away.
       if (reopenTabShortcut({
@@ -197,6 +206,27 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
         event.preventDefault();
         event.stopPropagation();
         reopenClosedTab();
+        return;
+      }
+      /* ⌘W puts away the thing in front: the popup, then the PDF tab on screen,
+         then the window. It sits up here with the tab chords because it is the
+         window's, not the page's — a reader with the caret in the notes column is
+         still one ⌘W away from the next tab. A markdown popup is holding writing
+         nobody has saved and answers the chord itself, so the press is left to it
+         rather than claimed (the same yield `escapeKeptByEditor` describes). */
+      if (
+        closeTabShortcut({
+          code: event.code,
+          metaKey: event.metaKey,
+          ctrlKey: event.ctrlKey,
+          altKey: event.altKey,
+          shiftKey: event.shiftKey,
+        })
+      ) {
+        if (closeOnCommandW()) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
         return;
       }
       /* A markdown popup — the notes column's, or a pin's **Edit with preview** —
@@ -264,7 +294,7 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
         event.stopPropagation();
         return;
       }
-      // The notes surfaces (docked column, Dashboard tab, markdown popup) own the
+      // The notes surfaces (docked column, Library tab, markdown popup) own the
       // keyboard while the event starts inside them: they bind their own ⌘F, ⌘S
       // and zoom keys, and typing a note must not also zoom the page or toggle
       // focus mode.
@@ -305,14 +335,14 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
         return;
       }
 
-      /* The Dashboard's Escape. The tab has one layer of its own — the log it can
+      /* The Library's Escape. The tab has one layer of its own — the log it can
          now raise — and puts that away, claiming the key only when it did. The
          editor rule above applies here too: a note field, the markdown popup or
          the tag field is holding text, so the press is theirs, not the column's.
          Nothing else on this tab is a layer, which is why this is its own branch
          rather than a `view` widened on the one above: the PDF's overlays are not
          on screen to close. */
-      if (event.key === "Escape" && view === "dashboard" && eventLogOpen) {
+      if (event.key === "Escape" && view === "library" && eventLogOpen) {
         const keptByEditor = escapeKeptByEditor({
           noteDialogOpen: Boolean(document.querySelector(".note-backdrop")),
           typingInNotes:
@@ -377,9 +407,11 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
         return;
       }
 
-      /* ⌘B still reaches the viewer from inside the documents column: that chord
-         is how the column is closed, so a press that starts in its filter or on
-         a row has to land. The note dialog keeps the key — it is modal. */
+      /* ⌘B still reaches the viewer from inside the documents overlay: the pages
+         rail is a column of the window, not of the panel's, so a press that starts
+         in its filter or on a row has to land — the panel covers the rail, and the
+         chord is how the rail behind it is turned. The note dialog keeps the key —
+         it is modal. */
       if (
         view === "pdf" &&
         pdf &&
@@ -389,7 +421,7 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
       ) {
         event.preventDefault();
         event.stopPropagation();
-        toggleSideColumns();
+        toggleRail();
         return;
       }
 
@@ -400,16 +432,16 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
 
       if (view !== "pdf") return;
 
-      // The panel chords. ⌘B shows the documents column and the pages rail
-      // together, or hides both. ⌘⌥B does the same for the notes column, and
-      // ⌘⌥⇧B moves that column into a window of its own (or raises it, when it
-      // is already out).
+      // The panel chords. ⌘B turns the pages rail on or off — only the rail: the
+      // documents overlay is raised from the toolbar, not from this chord. ⌘⌥B
+      // does the same for the notes column, and ⌘⌥⇧B moves that column into a
+      // window of its own (or raises it, when it is already out).
       const shortcut = panelShortcut(event);
       if (shortcut === "pages") {
         if (!pdf) return;
         event.preventDefault();
         event.stopPropagation();
-        toggleSideColumns();
+        toggleRail();
         return;
       }
       if (shortcut === "notes-panel") {
@@ -480,10 +512,10 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
         toggleRail();
         return;
       }
-      // H is the highlight pen, on or off — the same toggle as the toolbar's
-      // Highlight button and the right-click menus. It goes through a ref
-      // because the handler is installed once and the pen's state is whichever
-      // render is current.
+      // H is the highlight pen, on or off — the same toggle as the right-click
+      // menus, and the only one there is: the toolbar carries no button for it.
+      // It goes through a ref because the handler is installed once and the pen's
+      // state is whichever render is current.
       //
       // The pen also starts at the line under the pointer, exactly as the page's
       // right-click menu does, so the key and the menu arm the same brush over
@@ -498,10 +530,10 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
         toggleHighlightPenRef.current(spot ? brushUnderPoint(spot.x, spot.y) : null);
         return;
       }
-      // A is the annotation tool, on or off — the same toggle as the toolbar's
-      // Annotate button and the page's right-click menu. It goes through a ref for
-      // the same reason H does: the handler is installed once, and the tool's state
-      // is whichever render is current.
+      // A is the annotation tool, on or off — the same toggle as the page's
+      // right-click menu, and the only one there is: the toolbar carries no button
+      // for it. It goes through a ref for the same reason H does: the handler is
+      // installed once, and the tool's state is whichever render is current.
       if (event.key.toLowerCase() === "a" && !meta && !event.altKey) {
         if (isTypingTarget(event.target)) return;
         if (event.repeat || event.isComposing) return;
@@ -543,6 +575,7 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
     annotationMode,
     annotationMove,
     bumpZoom,
+    closeOnCommandW,
     closeOverlays,
     search.closeSearch,
     eventLogOpen,
@@ -560,7 +593,7 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
     stepPdfScrollHistory,
     switchView,
     toggleNotesPanel,
-    toggleSideColumns,
+    toggleRail,
     view,
   ]);
 }

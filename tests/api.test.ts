@@ -652,7 +652,7 @@ describe.skipIf(!backendAvailable)("api endpoints", () => {
     expect(updated.notes_documents_width).toBeNull();
     expect(updated.last_opened_pdf_document_id).toBe(before.last_opened_pdf_document_id);
 
-    // The Dashboard tab's split is remembered the same way, and a patch that names
+    // The Library tab's split is remembered the same way, and a patch that names
     // it leaves the docked columns alone.
     await updateAppState({ notes_panel_width: 512, event_log_panel_width: 480, notes_documents_width: 340 });
     const after = await getAppState();

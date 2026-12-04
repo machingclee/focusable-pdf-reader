@@ -1,39 +1,45 @@
 /**
- * Opening a document, and the library beside the page.
+ * Opening a document: the documents overlay, and the library it holds.
  *
- * Open PDF asks the filesystem. Documents shows the library beside the pages
- * rail — the same folders and tags as the Dashboard, without that tab's list of
- * notes. ⌘B shows those two columns together or hides them together.
+ * Open PDF raises the documents column from the window's left edge, over the page
+ * and the pages rail, and puts it away again on the next press. It opens the
+ * *library* rather than the filesystem, so the reader picks a document they
+ * already have — or imports one with the column's own Import PDF button.
+ *
+ * The button stands in the title strip, in the gutter the traffic lights leave
+ * (`TitleBar`), rather than in the toolbar under it: it is the window's door, not
+ * a control on the page the reader is looking at. The cluster wrapper is kept for
+ * the strip's layout and for the Library tab's empty slot — see `.titlebar` in
+ * the stylesheet.
+ *
+ * The column is not part of the pages rail: ⌘B is the pages rail's chord and
+ * nothing else's, so there is no second button here to show the two together.
  */
-import { Library } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "../../store/hooks";
-import { selectDocumentsOpen, sideColumnsToggled } from "../../store/slices/viewerSlice";
-import { SHORTCUT } from "../../shortcutHints";
-import { useViewerCommands } from "../app/viewerCommands";
+import { documentsPanelToggled, selectDocumentsOpen } from "../../store/slices/viewerSlice";
 
 export function OpenDocumentControls() {
   const dispatch = useAppDispatch();
   const documentsOpen = useAppSelector(selectDocumentsOpen);
-  const { openPicker } = useViewerCommands();
 
   return (
     <div className="toolbar-cluster">
-      <button className="primary" onClick={() => openPicker()}>
-        Open PDF
-      </button>
       <button
-        type="button"
-        className={`ghost ghost-with-icon${documentsOpen ? " active" : ""}`}
+        className={`primary${documentsOpen ? " active" : ""}`}
+        // The panel dismisses itself on a press outside it; this button is the one
+        // press that is not outside — it owns the toggle, and a dismissal here as
+        // well would shut the panel on the press and open it again on the click.
+        data-overlay-toggle
         aria-pressed={documentsOpen}
+        aria-expanded={documentsOpen}
         title={
           documentsOpen
-            ? `Hide documents and pages (${SHORTCUT.chord(SHORTCUT.mod, "B")})`
-            : `Show documents and pages (${SHORTCUT.chord(SHORTCUT.mod, "B")})`
+            ? "Hide the documents library"
+            : "Open a PDF — from the documents library"
         }
-        onClick={() => dispatch(sideColumnsToggled())}
+        onClick={() => dispatch(documentsPanelToggled())}
       >
-        <Library size={14} aria-hidden />
-        Documents
+        Open PDF
       </button>
     </div>
   );

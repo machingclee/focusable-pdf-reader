@@ -38,17 +38,13 @@ export type ViewerCommands = {
   zoomBy: (factor: number) => void;
   /** Scale the page to the width available. */
   fitWidth: () => void;
-  /** Arm or put down the highlight pen, sized from the text under the pointer. */
-  toggleHighlightPen: (brushPt?: number | null) => void;
   /** Raise the notes column — or, popped out, raise that window. */
   toggleNotesPanel: () => void;
-  /** Open the find bar and focus it. */
-  openSearch: () => void;
   /**
    * A note's page picture was clicked: show that strip.
    *
    * `filePath` is the document the note belongs to — the column names its own, the
-   * Dashboard names the row it is listing, which is not necessarily the document on
+   * Library names the row it is listing, which is not necessarily the document on
    * screen. Where the note is shown follows from that: this window when it already
    * has that document, otherwise a viewer window on it (`showPassageInViewer`).
    *

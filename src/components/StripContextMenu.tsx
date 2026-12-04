@@ -1,6 +1,6 @@
 /**
  * The right-click menu for a saved strip: one implementation, shared by the
- * Dashboard tab and the docked notes column.
+ * Library tab and the docked notes column.
  *
  * The floating shell (portal, edge clamping, dismissal) lives in `ContextMenu`,
  * and so does the two-click delete; this file says which items a strip has.

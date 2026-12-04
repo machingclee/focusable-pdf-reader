@@ -2,7 +2,7 @@
  * Where one document's notes list was left, so that coming back to it is coming back
  * rather than starting over.
  *
- * The Dashboard draws a list per selected document: choosing another document in the
+ * The Library draws a list per selected document: choosing another document in the
  * rail mounts a fresh `StripList` (a different document is a different list, and the
  * local editing state must not cross over), and everything the list kept in its own
  * state starts again at the defaults — every folder closed, the list at its top.

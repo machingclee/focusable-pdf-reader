@@ -29,7 +29,7 @@ import type { AnnotationWithDocument, NoteWithDocument } from "../types/dto";
  * The handler belongs to the host, not to the reference component: only a host knows
  * where the referred note belongs. The docked column's host shows it where its
  * document is — the card on the reading line when the note is in the PDF being read,
- * a viewer window on it otherwise — while the Dashboard tab's host always opens a
+ * a viewer window on it otherwise — while the Library tab's host always opens a
  * window, since the tab is where the library is browsed rather than the page read.
  * Where there is no host — the note popup's preview — there is no handler, and a
  * reference stays a thing to read rather than a thing to press.
@@ -43,7 +43,7 @@ export type NoteReveal = (strip: NoteWithDocument) => void;
  * that has that document scrolls itself so the pin sits on the reading line — a fifth
  * of the way down the page area — and rings it once, and a window is opened on it only
  * when no window has the document. A host browsing the library instead of reading a
- * page — the Dashboard tab — never answers its own click, for a reason that is the
+ * page — the Library tab — never answers its own click, for a reason that is the
  * note reference's too: the pin is shown in a window of its own rather than by taking
  * the tab to the PDF view. Null where the host has no viewer.
  */

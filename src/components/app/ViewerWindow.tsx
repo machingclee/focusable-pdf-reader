@@ -1,6 +1,6 @@
 /**
  * The viewer window: everything a window of this app is, once there is a document
- * to show or a dashboard to browse.
+ * to show or a library to browse.
  *
  * This is the container the slices were built for. Its chrome no longer receives
  * state — the toolbar, the rail, the notes column, the event log and the overlays
@@ -29,6 +29,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
 } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import "../../App.css";
 import { TitleBar, type AppTab } from "../../components/TitleBar";
 import { NO_ANNOTATIONS } from "../../components/pdf-page/PdfPageView";
@@ -42,6 +43,7 @@ import { useDocumentTitle } from "../../useDocumentTitle";
 import { useViewerPrefs } from "../../useViewerPrefs";
 import { useDockedColumnWidth } from "../../useDockedColumnWidth";
 import { clamp } from "../../clamp";
+import { closedByCommandW } from "../../closeCommand";
 import {
   contentLockAtPoint,
   pageElementAtPoint,
@@ -58,7 +60,7 @@ import {
 import { PDFThumbnailRail } from "../thumbs/PDFThumbnailRail";
 import { PdfDocumentsPanel } from "../documents/PdfDocumentsPanel";
 import { PdfTabBar } from "../tabs/PdfTabBar";
-import { DashboardTab } from "../../components/dashboard/DashboardTab";
+import { LibraryTab } from "../../components/library/LibraryTab";
 import { ViewerStage } from "../../components/stage/ViewerStage";
 import { useHighlightPenSession } from "../../components/highlight/useHighlightPenSession";
 import { useMenuDismiss } from "../../components/stage/useMenuDismiss";
@@ -172,7 +174,6 @@ import {
   pageShown,
   railToggled,
   selectViewer,
-  sideColumnsToggled,
   stripHeightChanged,
   viewShown,
   zoomChanged,
@@ -200,6 +201,7 @@ import {
 import { parseViewerRequest } from "../../viewerRequest";
 import {
   ViewerEvent,
+  closeFocusedWindow,
   isTauri,
   openAppWindow,
   openDocumentViewerWindow,
@@ -583,15 +585,16 @@ export function ViewerWindow() {
    *
    * That window was opened for one passage: its page and its note. The rail's
    * job is getting somewhere else, which is the one thing this window is not for,
-   * so it arrives folded, and ⌘B brings the documents column and the pages back
-   * together when the reader does want to move.
+   * so it arrives folded, and ⌘B brings the pages back when the reader does want
+   * to move.
    */
   const showThumbs = viewer.railOpen;
   /**
-   * The documents column, beside the pages rail.
+   * The documents overlay, raised from Open PDF in the title strip.
    *
-   * ⌘B shows the two together or hides them together. The width each one takes
-   * is what the page gives up, so a drag on either is a relayout.
+   * It stands over the page and the pages rail rather than beside them, so it has
+   * no chord of its own and no share of the row: ⌘B is the pages rail's alone, and
+   * raising or widening the overlay leaves the page where it was.
    */
   const documentsOpen = viewer.documentsOpen;
   const documentsWidth = viewer.documentsWidth;
@@ -766,7 +769,7 @@ export function ViewerWindow() {
   const view = viewer.view;
   // The note dialog's veil starts under the title strip and the toolbar, which
   // are the window's drag handle. Measured here because both rows live in this
-  // window, and the Dashboard swaps the toolbar for another of a different height.
+  // window, and the Library swaps the toolbar for another of a different height.
   useWindowChromeInset();
   /**
    * The docked event log: what the backend recorded, watched beside the page.
@@ -823,7 +826,7 @@ export function ViewerWindow() {
   /**
    * The open document's saved strips, for the note badges.
    *
-   * The document is found in the list the Dashboard tab already reads rather than
+   * The document is found in the list the Library tab already reads rather than
    * resolved with the upsert the notes column uses: a badge must not be the reason
    * a PDF gets registered, and a document nobody ever saved has no strips to mark.
    * Both queries are tag-driven like every other one, so a note written, edited or
@@ -1089,8 +1092,8 @@ export function ViewerWindow() {
   /**
    * The annotation tool, on or off.
    *
-   * `A` and the toolbar's Annotate button mean the same thing — take the tool or put
-   * it down. Armed, one click on a page pins a piece of text where it landed: the point
+   * `A` and the page's right-click **Add annotation** are the two ways to take the
+   * tool, and `A` again or Escape puts it down. Armed, one click on a page pins a piece of text where it landed: the point
    * is the click, and the editor opens on it. The pins belong to the document, so they
    * show in the viewer, in every note card's preview of that page, and in every window.
    *
@@ -1550,8 +1553,8 @@ export function ViewerWindow() {
   /**
    * The highlight pen, on or off.
    *
-   * `H`, the toolbar's Highlight button and the right-click menus all mean the
-   * same thing — put the pen down or pick it up. While it is down a drag across
+   * `H` and the right-click menus both mean the same thing — put the pen down or
+   * pick it up. While it is down a drag across
    * a page lays a yellow stroke; the strokes belong to the document, so they
    * show in the viewer, in every note card's preview and in every window.
    *
@@ -1603,7 +1606,7 @@ export function ViewerWindow() {
   }, []);
 
   /**
-   * Has the Dashboard been opened in this window yet?
+   * Has the Library been opened in this window yet?
    *
    * It is mounted on its first opening and kept mounted after that, the way the
    * PDF view is mounted from the start: its selected document, its folded folders,
@@ -1613,7 +1616,7 @@ export function ViewerWindow() {
    * `Loading…` that the tab had already answered.
    *
    * It is not mounted before its first opening, for two reasons: a window that
-   * never leaves the PDF does not pay for the dashboard's own queries, and the tab
+   * never leaves the PDF does not pay for the library's own queries, and the tab
    * measures its split against the window it is drawn in, which a tab with no box
    * cannot (`maxNotesViewDocumentsWidth`).
    *
@@ -1621,13 +1624,13 @@ export function ViewerWindow() {
    * opening draws the tab in the same frame the tab is chosen instead of a frame
    * later.
    */
-  const [dashboardMounted, setDashboardMounted] = useState(view === "dashboard");
-  if (view === "dashboard" && !dashboardMounted) setDashboardMounted(true);
+  const [libraryMounted, setLibraryMounted] = useState(view === "library");
+  if (view === "library" && !libraryMounted) setLibraryMounted(true);
   /**
-   * The documents column, mounted on its first opening and kept after that.
+   * The documents overlay, mounted on its first opening and kept after that.
    *
-   * Closing it puts the pages back, and opening it again should find the folders
-   * where they were left — the same reason the Dashboard stays mounted. It is not
+   * Closing it uncovers the page, and opening it again should find the folders
+   * where they were left — the same reason the Library stays mounted. It is not
    * mounted before that first opening: a window that never asks for the library
    * does not pay for its queries.
    */
@@ -1855,9 +1858,10 @@ export function ViewerWindow() {
       zoom,
       railOpen: showThumbs,
       railWidth,
-      // Both columns, when they are standing. The rail's own width stays in the
-      // fields above; this is the room the page gave up.
-      sideWidth: (documentsOpen ? documentsWidth : 0) + (showThumbs ? railWidth : 0),
+      // The room the page gave up. The documents overlay is not part of it: it
+      // covers the page rather than shrinking it, so only the pages rail moves
+      // the page's own box.
+      sideWidth: showThumbs ? railWidth : 0,
     },
     band: readScrollBand,
     notes: readNotesPlace,
@@ -2316,12 +2320,18 @@ export function ViewerWindow() {
   redoHistoryRef.current = historyShortcuts.redo;
 
   /**
-   * The app menu, with this window's commands. The seven intents are read through
+   * The app menu, with this window's commands. The eight intents are read through
    * a ref: the menu outlives any one render and must run the newest of each.
+   *
+   * Close Window is the one that is not this window's to run: the menu's action
+   * fires in whichever full window installed it, and the window in front may be a
+   * notes column or a viewer opened on a passage, so it closes the *focused*
+   * window instead (`closeFocusedWindow`).
    */
   const menuCommands = useRef<AppMenuCommands>({
     open: () => openWithPickerRef.current(),
     newWindow: () => openAppWindowRef.current(),
+    closeWindow: () => void closeFocusedWindow(),
     undo: () => undoHistoryRef.current(),
     redo: () => redoHistoryRef.current(),
     find: () => openSearchRef.current(),
@@ -2491,6 +2501,44 @@ export function ViewerWindow() {
     })();
   }, [dispatch, openViaLibrary, setSavedToast]);
 
+  /** Close this window — the traffic light by another route. */
+  const closeAppWindow = useCallback(() => {
+    if (!isTauri()) return;
+    void getCurrentWindow()
+      .close()
+      .catch((cause) => console.error(cause));
+  }, []);
+
+  /**
+   * ⌘W: put away the thing in front.
+   *
+   * `closeCommand.ts` holds the order — the markdown popup, then the PDF tab on
+   * screen, then the window — so this only applies the answer. The popup declines
+   * the press rather than taking it, because the popup answers ⌘W itself and has
+   * writing nobody has saved; every other answer is the viewer's, and claiming the
+   * key is what keeps a bare ⌘W from reaching the page or a menu.
+   */
+  const closeOnCommandW = useCallback((): boolean => {
+    const activeTabId = store.getState().pdfTabs.activeId;
+    const layer = closedByCommandW({
+      view,
+      isWindowOfItsOwn: isViewerWindow,
+      pdfOpen: pdfRef.current !== null,
+      activeTabId,
+      noteDialogOpen: Boolean(document.querySelector(".note-backdrop")),
+    });
+    if (layer === "note-dialog") return false;
+    if (layer === "pdf-tab") {
+      // A document with no tab — opened while the backend was down — is still the
+      // document in front, and closing it is the same removal without the row.
+      if (activeTabId !== null) closePdfTab(activeTabId);
+      else closePdf();
+    } else {
+      closeAppWindow();
+    }
+    return true;
+  }, [closeAppWindow, closePdf, closePdfTab, isViewerWindow, view]);
+
   /**
    * The keyboard: every key the viewer answers, in one order. The map itself is
    * `useViewerShortcuts`; this only says what it may act on.
@@ -2513,7 +2561,6 @@ export function ViewerWindow() {
     setHighlightMenu,
     setEventLogOpen,
     toggleRail: () => dispatch(railToggled()),
-    toggleSideColumns: () => dispatch(sideColumnsToggled()),
     setStripHeight,
     closeOverlays,
     eventLogOpen,
@@ -2526,6 +2573,7 @@ export function ViewerWindow() {
     revealNotesWindow,
     openWithPicker,
     reopenClosedTab,
+    closeOnCommandW,
     stripHeightRef,
     zoomRef,
     toggleHighlightPenRef,
@@ -3097,7 +3145,7 @@ export function ViewerWindow() {
    * Open a saved strip: put the display strip on it.
    *
    * Park the display strip on a saved strip, in the document that is already
-   * open. Shared by the Dashboard tab (after it has opened the document), the docked
+   * open. Shared by the Library tab (after it has opened the document), the docked
    * panel (where it always is), and a note badge's double-click.
    *
    * `keepScroll` parks the band where the strip already is on screen instead of
@@ -3211,7 +3259,7 @@ export function ViewerWindow() {
   const showStripHere = useCallback(
     (strip: StripBand, options: { placeCard?: boolean } = {}) => {
       // The passage is on the page, so the page comes up first: a window asked to
-      // stand on a strip while it was browsing the Dashboard would otherwise move
+      // stand on a strip while it was browsing the Library would otherwise move
       // its band where nobody can see it.
       switchView("pdf");
       if (options.placeCard !== false) setRevealStripId(strip.id);
@@ -3249,7 +3297,7 @@ export function ViewerWindow() {
    * be.
    *
    * The PDF view is brought on screen first: a request can arrive while the
-   * Dashboard tab is up, and scrolling a page nobody is looking at would look like
+   * Library tab is up, and scrolling a page nobody is looking at would look like
    * the click did nothing. The scroll waits for the pages either way, so the order
    * of these two calls only decides which render lays the page out.
    *
@@ -3273,7 +3321,7 @@ export function ViewerWindow() {
   /**
    * Show a passage where its document is — the one answer a note or a pin click gets.
    *
-   * A card's page picture (in the Dashboard's strips pane, the docked column, the
+   * A card's page picture (in the Library's strips pane, the docked column, the
    * popped-out column), a `[note:<id>]` reference nested inside a note or a pin, and
    * an `[annotation:<id>]` reference all come through here, and the rule is the
    * document's (`showPassageInViewer` in `windowBridge.ts`):
@@ -3285,7 +3333,7 @@ export function ViewerWindow() {
    *   One subwindow per document, never a second copy of the same file.
    * - **A window opened on it** — when nothing has that document at all.
    *
-   * `selfMayAnswer: false` is the Dashboard's, and it is the same for a note and for
+   * `selfMayAnswer: false` is the Library's, and it is the same for a note and for
    * a nested note inside one: the tab is where the library is browsed, not the page
    * being read, so the first answer is not available to it. A click there always
    * lands in a window of its own — the subwindow that already has the document,
@@ -3406,13 +3454,13 @@ export function ViewerWindow() {
    * the way down it, the pin ringed once, and nothing else moves.
    *
    * One function for every view — the docked column, the popped-out column, a note's
-   * card, a pin's own writing and the Dashboard tab — and the same rule a note
+   * card, a pin's own writing and the Library tab — and the same rule a note
    * reference gets (`openPassageInWindow`): a pin whose document this window has is
    * shown here, one whose document a subwindow has moves that window onto it, and only
    * a pin no window has opens one of its own. It is not a reading window of its own:
    * what a reference asks for is where the thing is.
    *
-   * The Dashboard passes `selfMayAnswer: false`, for the reason a note click there
+   * The Library passes `selfMayAnswer: false`, for the reason a note click there
    * does: the tab browses the library rather than reading the page, so a chip pressed
    * in it lands in a window — the subwindow raised and scrolled onto the pin, or one
    * opened on it — instead of turning the tab into the PDF view. The two kinds of
@@ -3550,7 +3598,7 @@ export function ViewerWindow() {
     [showReferencedNote],
   );
   /**
-   * The same click, made in the Dashboard tab.
+   * The same click, made in the Library tab.
    *
    * One handler for both of the tab's note gestures — a card's page picture and a
    * `[note:<id>]` reference nested in a note — because they are one request: show me
@@ -3564,7 +3612,7 @@ export function ViewerWindow() {
    * Memoised for the same reason as the handler above: it reaches every card through
    * `MarkdownNote`, which is memoised.
    */
-  const revealReferencedNoteFromDashboard = useCallback(
+  const revealReferencedNoteFromLibrary = useCallback(
     (strip: NoteWithDocument) => void showReferencedNote(strip, { selfMayAnswer: false }),
     [showReferencedNote],
   );
@@ -3580,15 +3628,15 @@ export function ViewerWindow() {
     [showReferencedAnnotation],
   );
   /**
-   * The same chip, pressed in the Dashboard tab.
+   * The same chip, pressed in the Library tab.
    *
    * A pin is the third thing a note can point at, and the tab answers it the way it
-   * answers the other two: in a window of its own. The Dashboard browses the library
+   * answers the other two: in a window of its own. The Library browses the library
    * rather than reading the page, so a chip there must not switch the tab to the PDF
    * view — the subwindow that has the pin's document is raised and scrolled onto the
    * pin, or one is opened on it, and a PDF never gets a second subwindow.
    */
-  const revealReferencedAnnotationFromDashboard = useCallback(
+  const revealReferencedAnnotationFromLibrary = useCallback(
     (annotation: AnnotationWithDocument) =>
       void showReferencedAnnotation(annotation, { selfMayAnswer: false }),
     [showReferencedAnnotation],
@@ -3726,12 +3774,12 @@ export function ViewerWindow() {
   );
 
   /**
-   * The documents column asked to read this document.
+   * The documents overlay asked to read this document.
    *
    * It opens as a tab — a PDF already open is shown, not loaded again — and the
    * PDF view comes forward so that tab is what is showing. The notes column
    * follows the document on screen. A file that can no longer be opened leaves
-   * the reader on the Dashboard, where the failure was already reported.
+   * the reader on the Library, where the failure was already reported.
    */
   const openDocumentFromNotes = useCallback(
     async (document: PdfDocumentListItem) => {
@@ -3747,7 +3795,7 @@ export function ViewerWindow() {
         }]));
         return;
       }
-      if (!(await openViaLibrary(document.file_path, document.name))) switchView("dashboard");
+      if (!(await openViaLibrary(document.file_path, document.name))) switchView("library");
     },
     [dispatch, openViaLibrary],
   );
@@ -3778,16 +3826,16 @@ export function ViewerWindow() {
   }, []);
 
   /**
-   * The Dashboard's strips pane asked to show a note.
+   * The Library's strips pane asked to show a note.
    *
    * The same answer a card's page picture gives everywhere (`openPassageInWindow`),
    * with one difference the tab makes: this window never answers it. The note is
-   * shown *beside* the Dashboard — in the subwindow that has its document, or in one
-   * opened for it — because clicking a note in the Dashboard is the reader asking to
+   * shown *beside* the Library — in the subwindow that has its document, or in one
+   * opened for it — because clicking a note in the Library is the reader asking to
    * read that passage, not asking to swap the document in the window they are
    * browsing in, nor to leave the tab for the PDF view of the document they happen to
    * have open. A nested note inside a card is the same click and gets the same answer
-   * (`revealReferencedNoteFromDashboard`), so the two gestures cannot disagree.
+   * (`revealReferencedNoteFromLibrary`), so the two gestures cannot disagree.
    */
   const openStripFromNotes = useCallback(
     async (document: PdfDocumentListItem, strip: Note) => {
@@ -3961,10 +4009,10 @@ export function ViewerWindow() {
    * Two menus, one for each side of that line, and both about the passage under
    * the press. Inside the band, the band's menu — save the note, the pen toggle,
    * and "Add annotation". Outside it, the page's menu, with the same pen toggle
-   * and the same pin: before them, the Highlight and Annotation buttons were the
-   * only ways to arm either, and they sit in a toolbar away from the passage about
-   * to be marked. Both write to the page, so both ask `pageSpotAt` where the press
-   * fell.
+   * and the same pin. The menus are the tool buttons: `H` and `A` arm the same two
+   * from the keyboard, and nothing in the toolbar does, because the tools belong to
+   * the passage under the press rather than to the window. Both write to the page,
+   * so both ask `pageSpotAt` where the press fell.
    */
   const onStageContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
     // A right-click while a pin is in the hand is not a menu: the drag owns the
@@ -4157,9 +4205,7 @@ export function ViewerWindow() {
       chooseLayout: choosePageLayout,
       zoomBy: bumpZoom,
       fitWidth,
-      toggleHighlightPen: (brushPt) => toggleHighlightPen(brushPt),
       toggleNotesPanel,
-      openSearch: search.openSearch,
       openNote: (filePath, strip, openOptions) =>
         void openPassageInWindow(
           { filePath, id: strip.pdf_document_id },
@@ -4179,11 +4225,9 @@ export function ViewerWindow() {
       openPassageInWindow,
       openWithPicker,
       openViaLibrary,
-      search.openSearch,
       showReferencedAnnotation,
       showReferencedNote,
       stepPdfScrollHistory,
-      toggleHighlightPen,
       toggleNotesPanel,
     ],
   );
@@ -4208,10 +4252,10 @@ export function ViewerWindow() {
         {/* The row under the chrome: whichever tab is on screen, and the event log
           docked beside it. The log belongs here rather than inside the PDF view
           because it is a column of the window, not of the page: raised from the
-          Dashboard, it has to take its width from the notes the same way it takes
+          Library, it has to take its width from the notes the same way it takes
           it from the page. */}
         <div className="app-body">
-          {/* The PDF view stays mounted while the Dashboard tab is open: unmounting the
+          {/* The PDF view stays mounted while the Library tab is open: unmounting the
           scroller would throw away every rendered page canvas and the scroll
           position, for a tab switch that should be instant. */}
           <div className={`pdf-view${view === "pdf" ? "" : " is-hidden"}`}>
@@ -4220,9 +4264,9 @@ export function ViewerWindow() {
           down to the drag surface that makes it chrome. */}
             <PdfToolbar />
 
-            {/* The open PDFs. The Dashboard never draws this: the strip lives in
+            {/* The open PDFs. The Library never draws this: the strip lives in
                 the PDF view, under its toolbar, and that view is what is hidden
-                when the Dashboard is the tab on screen. */}
+                when the Library is the tab on screen. */}
             <PdfTabBar onSelect={selectPdfTab} onClose={closePdfTab} />
 
             <div className="workspace">
@@ -4447,13 +4491,13 @@ export function ViewerWindow() {
 
           </div>
 
-          {/* The Dashboard stays mounted once it has been opened, hidden rather
+          {/* The Library stays mounted once it has been opened, hidden rather
           than unmounted, for the same reason the PDF view does: the place the
           reader left in it is the point of coming back. `visible` is how it knows
-          it is not the tab on screen — see `DashboardTab`. */}
-          {dashboardMounted && (
-            <DashboardTab
-              visible={view === "dashboard"}
+          it is not the tab on screen — see `LibraryTab`. */}
+          {libraryMounted && (
+            <LibraryTab
+              visible={view === "library"}
               eventLogOpen={eventLogOpen}
               onToggleEventLog={toggleEventLog}
               onOpenDocument={(document) => void openDocumentFromNotes(document)}
@@ -4461,21 +4505,21 @@ export function ViewerWindow() {
                 isTauri() ? (document) => void openDocumentInNewWindow(document) : undefined
               }
               onOpenStrip={(document, strip) => void openStripFromNotes(document, strip)}
-              onRevealNote={revealReferencedNoteFromDashboard}
-              onRevealAnnotation={revealReferencedAnnotationFromDashboard}
+              onRevealNote={revealReferencedNoteFromLibrary}
+              onRevealAnnotation={revealReferencedAnnotationFromLibrary}
               onDocumentDeleted={(document) => void onDocumentDeleted(document)}
               onStatus={setSavedToast}
               // The request is made where a strip is saved, which is the PDF view,
               // and answered by the column there. Both hosts stay mounted now, so
               // the hidden one has to be kept out of it: the tab on screen is the
               // one that takes the caret.
-              pendingEditId={view === "dashboard" ? pendingNoteEditId : null}
+              pendingEditId={view === "library" ? pendingNoteEditId : null}
               onPendingEditHandled={() => setPendingNoteEditId(null)}
             />
           )}
 
           {/* Last column of the row, outermost on the right: whatever is on screen —
-          the page, or the Dashboard's two panes — keeps the width the log leaves.
+          the page, or the Library's two panes — keeps the width the log leaves.
           Docked rather than laid over the view, so it never swallows a click meant
           for the surface beside it. */}
           <EventLogPanel

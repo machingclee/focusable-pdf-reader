@@ -1,5 +1,5 @@
 /**
- * Strip thumbnails for the Dashboard tab, rendered from the PDF itself.
+ * Strip thumbnails for the Library tab, rendered from the PDF itself.
  *
  * A saved strip is a page number plus a band of that page in PDF points, so the
  * notes list does not need a stored picture: it can render the page small and

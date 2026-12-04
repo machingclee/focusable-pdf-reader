@@ -25,7 +25,6 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
-  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -53,6 +52,30 @@ const CARD_CHROME_PX = 58;
 
 /** Used when a page in the list cannot be measured yet — its CSS width. */
 const PAGE_THUMB_WIDTH_PX = 62;
+
+/**
+ * How many pages either side of the one on screen the sheet keeps mounted.
+ *
+ * The stack is the document — a slot per page is what makes the scroll the page
+ * turn — but a *page* is not cheap: each one is a component, a canvas and a
+ * pdf.js render. A book of nine hundred pages mounted all of them the moment the
+ * pointer rested on its thumbnail, which is the hitch the reader felt for a
+ * preview they had not asked to read yet. The slots stay (they are how the sheet
+ * is scrolled and measured); only the pages around the one on screen are drawn,
+ * and the window moves with the turn, so what is mounted is what can be seen.
+ */
+const MOUNTED_PAGE_WINDOW = 2;
+
+/**
+ * Longest document whose page rail is built.
+ *
+ * The rail is the reader's Pages column shrunk: a screenful of stamps to jump
+ * between. Past a few hundred pages it stops being a column to read and becomes a
+ * scrollbar of nine hundred buttons — each with its own paint — so a card that
+ * long keeps the sheet and the bar and drops the rail. The document is still
+ * paged through by scrolling, by the arrows and by Home / End.
+ */
+const RAIL_MAX_PAGES = 150;
 
 /** Letter's proportions, for the box before the document's first page has spoken. */
 const LETTER_ASPECT = 1 / 1.294;
@@ -85,7 +108,7 @@ export type DocumentPagePreviewProps = {
 
 /*
  * It takes no callbacks about the pointer or the focus: whether it is still wanted
- * is `DashboardView`'s to decide, from where the pointer actually is — a leave event
+ * is `LibraryView`'s to decide, from where the pointer actually is — a leave event
  * fired by a repaint under a still pointer is not the reader leaving.
  */
 
@@ -101,6 +124,22 @@ export function DocumentPagePreview({ filePath, x, y }: DocumentPagePreviewProps
   const [pageAspect, setPageAspect] = useState(LETTER_ASPECT);
   /** The sheet's box on screen; letter-shaped until page one has been measured. */
   const [sheet, setSheet] = useState<SheetSize>(() => sheetSize(LETTER_ASPECT, y));
+  /**
+   * How tall each page turned out to be, in CSS pixels.
+   *
+   * Only the pages around the one on screen are mounted (see `MOUNTED_PAGE_WINDOW`),
+   * but every page keeps its slot — a page that leaves the window must leave its
+   * height behind, or the stack would shrink above the reader and the scroll would
+   * land somewhere else. The slot is what holds it.
+   */
+  const [pageHeights, setPageHeights] = useState<ReadonlyMap<number, number>>(
+    () => new Map(),
+  );
+  const rememberPageHeight = useCallback((page: number, height: number) => {
+    setPageHeights((current) =>
+      current.get(page) === height ? current : new Map(current).set(page, height),
+    );
+  }, []);
   /**
    * The box, decided by the first page and then kept.
    *
@@ -130,6 +169,7 @@ export function DocumentPagePreview({ filePath, x, y }: DocumentPagePreviewProps
     currentRef.current = 1;
     setPageCount(0);
     setPdf(null);
+    setPageHeights(new Map());
     boxRef.current = null;
     setSheet(sheetSize(LETTER_ASPECT, y));
 
@@ -158,15 +198,20 @@ export function DocumentPagePreview({ filePath, x, y }: DocumentPagePreviewProps
   }, [filePath, y]);
 
   /** The page slots in the sheet, in order — what the scroll is read against. */
-  // The slots are rebuilt whenever the document (or its page count) changes, so the
-  // list the scroll is measured against is taken once the stack is in the DOM — and
-  // the sheet goes back to its first page, which is where a new document starts
-  // rather than the place the last one was left.
+  // Read again whenever the stack's shape changes. A page that crosses the window's
+  // edge is drawn by another element (a painter, or the card's own empty slot), so
+  // React replaces that slot's element: a list captured once would keep nodes that
+  // are no longer in the sheet, and their offsets are not the stack's offsets.
   useLayoutEffect(() => {
     const scroller = sheetRef.current;
     slotsRef.current = scroller
       ? Array.from(scroller.querySelectorAll<HTMLElement>("[data-preview-page]"))
       : [];
+  }, [pdf, pageCount, pageNumber, pageHeights]);
+
+  // A new document starts at its first page rather than where the last one was left.
+  useLayoutEffect(() => {
+    const scroller = sheetRef.current;
     if (scroller) scroller.scrollTop = 0;
   }, [pdf, pageCount]);
 
@@ -312,9 +357,10 @@ export function DocumentPagePreview({ filePath, x, y }: DocumentPagePreviewProps
           the column beside it scroll, and what gives the sheet its own scroll
           instead of stretching the card to the document's length. */}
       <div className="notes-doc-preview-body" style={{ height: `${sheet.height}px` }}>
-        {/* One page is not a document to flick through: the bar's arrows are the
-            whole of its navigation. */}
-        {pdf && pageCount > 1 && (
+        {/* One page is not a document to flick through, and a book is not a column
+            of stamps to scroll: the bar's arrows are the navigation in both cases
+            (see `RAIL_MAX_PAGES`). */}
+        {pdf && pageCount > 1 && pageCount <= RAIL_MAX_PAGES && (
           <PageLibrary pdf={pdf} pageCount={pageCount} pageNumber={pageNumber} onPick={turnTo} />
         )}
 
@@ -333,15 +379,37 @@ export function DocumentPagePreview({ filePath, x, y }: DocumentPagePreviewProps
           aria-label={pageCount > 0 ? `Document, ${pageCount} pages` : "Document"}
         >
           {pdf &&
-            Array.from({ length: pageCount }, (_, index) => (
-              <SheetPage
-                key={index + 1}
-                pdf={pdf}
-                pageNumber={index + 1}
-                scrollerRef={sheetRef}
-                aspect={pageAspect}
-              />
-            ))}
+            Array.from({ length: pageCount }, (_, index) => {
+              const page = index + 1;
+              if (Math.abs(page - pageNumber) <= MOUNTED_PAGE_WINDOW) {
+                return (
+                  <SheetPage
+                    key={page}
+                    pdf={pdf}
+                    pageNumber={page}
+                    aspect={pageAspect}
+                    onMeasured={rememberPageHeight}
+                  />
+                );
+              }
+              // Out of the window: the page's own box, with nothing drawn in it. It
+              // is the same paper a page wears before its paint arrives, so the stack
+              // reads as the document either way.
+              const height = pageHeights.get(page);
+              return (
+                <div
+                  key={page}
+                  className="notes-doc-preview-page-sheet is-pending"
+                  data-preview-page={page}
+                  aria-hidden
+                  style={
+                    height === undefined
+                      ? { aspectRatio: String(pageAspect) }
+                      : { height: `${height}px` }
+                  }
+                />
+              );
+            })}
           {!pdf && !failed && <span className="spinner notes-doc-preview-spinner" />}
           {failed && <span className="notes-doc-preview-fallback">No preview</span>}
         </div>
@@ -388,23 +456,26 @@ export function DocumentPagePreview({ filePath, x, y }: DocumentPagePreviewProps
  * the document, so a landscape page is a short slice of it and a tall one takes
  * more than the sheet shows.
  *
- * Painted when it comes near the visible part of the scroll, and *unpainted* when
- * it leaves: a full-width page at 2× is a few megabytes of bitmap, and a book
- * scrolled from cover to cover would otherwise keep all of them. What is left when
- * the bitmap goes is the page's height, so the stack does not reflow and the reader
- * scrolling back up finds paper in the right place while the paint catches up.
+ * Mounted only while it is one of the pages around the one on screen (see
+ * `MOUNTED_PAGE_WINDOW`), which is what makes it painted while it is here and
+ * unpainted once it is not: a full-width page at 2× is a few megabytes of bitmap,
+ * and a book scrolled from cover to cover would otherwise keep all of them. Its
+ * height is handed to the card (`onMeasured`), so the slot it leaves behind is the
+ * height it was — the stack does not reflow and scrolling back up finds paper in
+ * the right place while the paint catches up.
  */
 function SheetPage({
   pdf,
   pageNumber,
-  scrollerRef,
   aspect,
+  onMeasured,
 }: {
   pdf: PDFDocumentProxy;
   pageNumber: number;
-  scrollerRef: RefObject<HTMLDivElement | null>;
   /** The document's page shape, for the box before this page has been painted. */
   aspect: number;
+  /** The height this page turned out to be, kept for the slot it leaves behind. */
+  onMeasured: (page: number, height: number) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [status, setStatus] = useState<"pending" | "ready" | "failed">("pending");
@@ -423,67 +494,42 @@ function SheetPage({
     if (!canvas || !slot) return;
 
     let stopped = false;
-    /** Bumped by every paint and every release: only the newest may touch the canvas. */
-    let live = 0;
     let render: BandRender | null = null;
 
     const draw = async () => {
-      const mine = ++live;
-      render?.cancel();
-      render = null;
       try {
         // The page's own shape sets the slot's height, so a page of another shape is
         // as tall as it is rather than as tall as the document's first page.
         const page = await pdf.getPage(pageNumber);
-        if (stopped || mine !== live) return;
+        if (stopped) return;
         const base = page.getViewport({ scale: 1 });
         // Painted at the width the stack gives it, so the page is sharp on a retina
         // screen without a second copy of that number here.
         const width = Math.max(1, Math.round(slot.clientWidth || PREVIEW_WIDTH_PX));
-        setPageHeight(Math.round(width / (base.width / base.height)));
+        const height = Math.round(width / (base.width / base.height));
+        setPageHeight(height);
+        onMeasured(pageNumber, height);
 
         const next = renderPreviewPage(canvas, pdf, pageNumber, width);
         render = next;
         next.promise.catch(() => undefined);
         await next.promise;
-        if (stopped || mine !== live) return;
+        if (stopped) return;
         setStatus("ready");
       } catch (cause) {
-        if (!stopped && mine === live && !isCancelledRender(cause)) setStatus("failed");
+        if (!stopped && !isCancelledRender(cause)) setStatus("failed");
       }
     };
 
-    /** Give the bitmap back. The height stays, so nothing in the stack moves. */
-    const release = () => {
-      live += 1;
-      render?.cancel();
-      render = null;
-      canvas.width = 0;
-      canvas.height = 0;
-      setStatus("pending");
-    };
+    void draw();
 
-    // The sheet is the scroll container, so pages above and below the visible part
-    // are clipped and stop intersecting. What is near is painted, what is left
-    // behind is let go, and scrolling back paints again.
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) void draw();
-          else if (!stopped) release();
-        }
-      },
-      { root: scrollerRef.current, rootMargin: "400px" },
-    );
-    observer.observe(slot);
-
+    // Unmounted is released: the element and its bitmap go with it, and the card
+    // keeps the height (see `pageHeights`).
     return () => {
       stopped = true;
-      live += 1;
-      observer.disconnect();
       render?.cancel();
     };
-  }, [pdf, pageNumber, scrollerRef]);
+  }, [onMeasured, pdf, pageNumber]);
 
   return (
     <div

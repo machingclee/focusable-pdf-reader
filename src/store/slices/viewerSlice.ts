@@ -25,7 +25,7 @@ import type { AppTab } from "../../components/TitleBar";
  * caller can put the view in a state the toolbar could not reach.
  */
 export type ViewerState = {
-  /** Which tab is on screen: the viewer or the Dashboard. */
+  /** Which tab is on screen: the viewer or the Library. */
   view: AppTab;
   zoom: number;
   pageLayout: PageLayout;
@@ -36,14 +36,15 @@ export type ViewerState = {
   /** How wide the rail is while it is open, in px. */
   railWidth: number;
   /**
-   * The documents column, beside the pages rail.
+   * The documents overlay is up.
    *
-   * ⌘B and the toolbar's Documents button show the two together or hide them
-   * together. It is the Dashboard's documents column without that tab's list of
-   * notes.
+   * The toolbar's Open PDF button raises it from the window's left edge, over the
+   * page and the pages rail; the same button puts it away. It is the Library's
+   * documents column without that tab's list of notes, and it takes no room from
+   * the page — it stands over it.
    */
   documentsOpen: boolean;
-  /** How wide that column is, in px. */
+  /** How wide that overlay is, in px. */
   documentsWidth: number;
   /** The reading strip's height, in PDF points. */
   stripHeight: number;
@@ -62,11 +63,18 @@ export type ViewerState = {
 export const MIN_RAIL = 132;
 export const MAX_RAIL = 360;
 export const DEFAULT_RAIL = 176;
-/** Narrowest the documents column keeps: a name, its tags, and the folder heading. */
+/** Narrowest the documents overlay keeps: a name, its tags, and the folder heading. */
 export const MIN_DOCUMENTS_PANEL = 240;
 /** Widest it may be dragged, before the window's own half cuts it shorter. */
 export const MAX_DOCUMENTS_PANEL = 560;
-export const DEFAULT_DOCUMENTS_PANEL = 320;
+/**
+ * How wide the overlay opens.
+ *
+ * It stands over the page rather than beside it, so it can afford the room a
+ * library needs: the default is a folder's rows with their thumbnails, names and
+ * tags on one line, not the squeezed column a docking panel has to be.
+ */
+export const DEFAULT_DOCUMENTS_PANEL = 440;
 export const MIN_STRIP = 10;
 export const MAX_STRIP = 640;
 export const DEFAULT_STRIP = 160;
@@ -136,6 +144,7 @@ const viewerSlice = createSlice({
     pageShown(state, action: PayloadAction<number>) {
       state.currentPage = Math.max(1, Math.round(action.payload));
     },
+    /** ⌘B, and `T` on the page. The rail alone: the overlay has its own button. */
     railToggled(state) {
       state.railOpen = !state.railOpen;
     },
@@ -147,15 +156,6 @@ const viewerSlice = createSlice({
     },
     documentsPanelToggled(state) {
       state.documentsOpen = !state.documentsOpen;
-    },
-    /**
-     * ⌘B. The documents column is what the chord turns on and off, and the pages
-     * rail goes with it: one press shows both, the next hides both.
-     */
-    sideColumnsToggled(state) {
-      const next = !state.documentsOpen;
-      state.documentsOpen = next;
-      state.railOpen = next;
     },
     documentsPanelOpened(state, action: PayloadAction<boolean>) {
       state.documentsOpen = action.payload;
@@ -239,7 +239,6 @@ export const {
   railOpened,
   railWidthChanged,
   documentsPanelToggled,
-  sideColumnsToggled,
   documentsPanelOpened,
   documentsPanelWidthChanged,
   stripHeightChanged,

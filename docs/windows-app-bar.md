@@ -577,8 +577,10 @@ provided by the menu needs another handler:
   `useHistoryShortcuts`.
 - New Window: added as `Ctrl/Cmd+N`.
 - Cut/copy/paste/select-all: WebView2 handles them.
-- Close: `Alt+F4` on Windows (the predefined `CloseWindow` accelerator is
-  `Alt+F4` on non-macOS).
+- Close: `Ctrl+W`, added alongside the macOS `⌘W` and handled by the viewer
+  itself (`closeCommand.ts`): the PDF tab on screen, and the window when there is
+  no tab to close. `Alt+F4` still closes the window, as it does for any
+  undecorated window. The File menu's ⇧⌘W is macOS's alone, because the menu is.
 - About/Hide/Quit: OS-level or not applicable on Windows.
 
 ### Option 2: install it but hide the bar

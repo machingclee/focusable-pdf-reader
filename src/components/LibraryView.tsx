@@ -1,11 +1,11 @@
 /**
- * The Dashboard tab: every document the backend knows, and the strips of the one you
+ * The Library tab: every document the backend knows, and the strips of the one you
  * pick.
  *
- * The documents column is `DocumentsColumn` — the same column the PDF view can
- * stand in place of its pages. This tab is what adds the notes: the list of the
- * document that column has marked, in the pane beside it. Opening a strip is the
- * page's job, so that arrives as one callback.
+ * The documents column is `DocumentsColumn` — the same column the PDF view raises
+ * over its page. This tab is what adds the notes: the list of the document that
+ * column has marked, in the pane beside it. Opening a strip is the page's job, so
+ * that arrives as one callback.
  *
  * The split between the two panes is draggable and remembered like the docked
  * columns' seams: the width lives in this component, and the app state keeps it
@@ -23,11 +23,11 @@ import { endDragOnBlur } from "../windowDrag";
 import { DocumentsColumn } from "./documents/DocumentsColumn";
 import { StripList } from "./StripList";
 
-export type DashboardViewProps = {
+export type LibraryViewProps = {
   /**
    * On screen, or kept mounted behind the PDF view.
    *
-   * The tab is hidden rather than unmounted (see `DashboardTab`), so the view has
+   * The tab is hidden rather than unmounted (see `LibraryTab`), so the view has
    * to know the difference: while it is hidden its layers that follow the pointer
    * would stand over the page — portalled to the window's body, out of reach of
    * the `display: none` that hides the tab — and its keys would be taken from the
@@ -80,7 +80,7 @@ export type DashboardViewProps = {
   onPendingEditHandled?: () => void;
 };
 
-export function DashboardView({
+export function LibraryView({
   visible,
   onOpenDocument,
   onOpenDocumentInNewWindow,
@@ -91,7 +91,7 @@ export function DashboardView({
   onStatus,
   pendingEditId = null,
   onPendingEditHandled,
-}: DashboardViewProps) {
+}: LibraryViewProps) {
   const [documentsWidth, setDocumentsWidth] = useState(DEFAULT_NOTES_VIEW_DOCUMENTS);
   const { data: appState } = appStateApi.endpoints.getAppState.useQuery();
   const [updateAppState] = appStateApi.endpoints.updateAppState.useMutation();

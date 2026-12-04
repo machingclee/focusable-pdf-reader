@@ -1,21 +1,34 @@
 /**
- * The documents column, beside the pages rail.
+ * The documents overlay: the library, raised over the page from the left edge.
  *
- * ⌘B and the toolbar's Documents button put it here with the page thumbnails.
- * It is the Dashboard's documents column — folders, tags, rename, open — without
- * that tab's list of notes. The backend's status line stays at its foot.
+ * The toolbar's Open PDF button puts it here — over the pages rail and the page
+ * beside it — and the same button takes it away. It is the Library's documents
+ * column: folders, tags, rename, open, without that tab's list of notes. It
+ * carries no backend status line of its own: the one at the pages rail's foot is
+ * the window's, and a panel that stands over the page has nothing to say about the
+ * port it is talking to.
  *
- * The width is the viewer's. A drag writes it as the pointer moves, and the
- * window's own half is the ceiling, so the page beside the column keeps a half
- * of its own.
+ * Which folders the reader opened is remembered; the panel is what is late to show
+ * them. It slides in with every folder shut and puts the reader's folds back once
+ * the slide is over (`foldsRevealSignal`), so the animation carries an empty column
+ * instead of a library's worth of rows and page thumbnails.
+ *
+ * It is a drawer, and it closes like one: a press on the page outside it (and
+ * outside its own menus and previews) puts it away, together with the button that
+ * raised it (`onDismiss`).
+ *
+ * An overlay rather than a column: it takes no room from the page, so raising it
+ * mid-read does not reflow the document under the reader's eyes. The width is the
+ * viewer's; a drag writes it as the pointer moves, and the window's own half is
+ * the ceiling, so the page behind it is never covered whole.
  */
 import { useRef, type PointerEvent as ReactPointerEvent } from "react";
-import { BackendStatusChip } from "../BackendStatusBar";
 import { endDragOnBlur } from "../../windowDrag";
 import { useAppDispatch } from "../../store/hooks";
 import {
   MAX_DOCUMENTS_PANEL,
   MIN_DOCUMENTS_PANEL,
+  documentsPanelOpened,
   documentsPanelWidthChanged,
 } from "../../store/slices/viewerSlice";
 import type { PdfDocumentListItem } from "../../types/dto";
@@ -25,7 +38,7 @@ export type PdfDocumentsPanelProps = {
   /** Drawn. Hidden, it stays mounted so the folders and the filter survive a glance at the pages. */
   shown: boolean;
   /**
-   * The PDF view is the tab on screen and this column is the one drawn.
+   * The PDF view is the tab on screen and this overlay is drawn.
    *
    * Hidden, its menus and its keys step aside: they are portalled to the body,
    * where the `display: none` on the view cannot reach them.
@@ -40,7 +53,7 @@ export type PdfDocumentsPanelProps = {
   onStatus?: (message: string) => void;
 };
 
-/** A dragged width, kept inside the column's own limits and inside half the workspace. */
+/** A dragged width, kept inside the overlay's own limits and inside half the workspace. */
 function clampPanelWidth(width: number, workspaceWidth: number): number {
   const half = workspaceWidth > 0 ? Math.round(workspaceWidth * 0.5) : MAX_DOCUMENTS_PANEL;
   const ceiling = Math.max(MIN_DOCUMENTS_PANEL, Math.min(MAX_DOCUMENTS_PANEL, half));
@@ -100,10 +113,12 @@ export function PdfDocumentsPanel({
         onOpenDocumentInNewWindow={onOpenDocumentInNewWindow}
         onDocumentDeleted={onDocumentDeleted}
         onStatus={onStatus}
+        // A press on the page closes the drawer (see `onDismiss`).
+        onDismiss={() => dispatch(documentsPanelOpened(false))}
+        // The folds the reader chose are drawn once the panel has finished sliding
+        // in, so raising the overlay never carries the rows across the page with it.
+        foldsRevealSignal={shown}
       />
-      <div className="rail-status">
-        <BackendStatusChip compact />
-      </div>
       <div
         className="pdf-documents-resizer"
         onPointerDown={onResizeStart}

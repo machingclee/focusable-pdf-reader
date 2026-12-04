@@ -1,22 +1,27 @@
 /**
  * The documents column: every PDF the backend knows, in folders, with its tags.
  *
- * This is the Dashboard's left pane, and the column the PDF view puts where the
+ * This is the Library's left pane, and the column the PDF view puts where the
  * pages rail stands. Both hosts get the same rows — filter, rename, file, tag,
  * open — because a second copy would drift. The list of notes is not part of it:
- * the Dashboard passes `notes` and lays that list beside the column, and the PDF
+ * the Library passes `notes` and lays that list beside the column, and the PDF
  * view does not, so the column there is only the library.
  *
  * The column owns the list, the selection and the layers that follow the pointer.
  * What "open this document" means is the host's, so that arrives as a callback.
  * How wide the column is, and the seam that sets it, are the host's too: the
- * Dashboard remembers a split against its notes, and the PDF view remembers a
+ * Library remembers a split against its notes, and the PDF view remembers a
  * width against the page.
+ *
+ * "Add a PDF from disk" is the one thing the column does not ask a host about: it
+ * is the same viewer command wherever the column is drawn (the filesystem picker,
+ * which imports through the library), so the button calls it directly.
  */
 import {
   forwardRef,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -25,7 +30,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { FolderPlus, Tag as TagIcon, X } from "lucide-react";
+import { FilePlus, FolderPlus, Tag as TagIcon, X } from "lucide-react";
 import { apiErrorMessage } from "../../store/api/baseApi";
 import { pdfTagApi } from "../../store/api/pdfTagApi";
 import { documentIdForRenameShortcut } from "../../documentRenameShortcut";
@@ -43,6 +48,7 @@ import { TagFilterInput } from "../TagFilterInput";
 import { TagManagerPopover } from "../TagManagerPopover";
 import { DocumentPagePreview } from "../DocumentPagePreview";
 import { DocumentThumbnail } from "../DocumentThumbnail";
+import { useViewerCommands } from "../app/viewerCommands";
 
 /** How long the pointer must rest on a thumbnail before its preview appears.
  *
@@ -62,6 +68,16 @@ const PAGE_PREVIEW_GAP_PX = 8;
  * close before it could be reached, and it could never be turned.
  */
 const PAGE_PREVIEW_HIDE_DELAY_MS = 260;
+/**
+ * How long after a shown panel is raised the reader's folds are drawn again.
+ *
+ * The overlay's own slide is 100ms (`.pdf-documents-pane`), so the rows arrive just
+ * as the box has finished travelling rather than during it. Only a host that passes
+ * `foldsRevealSignal` uses this.
+ */
+const FOLDS_REVEAL_MS = 100;
+/** The folds drawn while the panel is arriving: none of them. */
+const NO_FOLDS: ReadonlySet<number | "ungrouped"> = new Set();
 
 export type DocumentsColumnProps = {
   /**
@@ -90,7 +106,7 @@ export type DocumentsColumnProps = {
    * The column's width, in px.
    *
    * Omitted when the host sizes the column itself — the PDF view sets the width
-   * on the frame around it. The Dashboard passes the split it remembers.
+   * on the frame around it. The Library passes the split it remembers.
    */
   width?: number;
   /** The seam on the column's right edge. Omitted when the host draws its own. */
@@ -99,13 +115,13 @@ export type DocumentsColumnProps = {
    * Select the PDF already on screen whenever that document changes.
    *
    * The PDF view passes the open document so its row is the one marked. The
-   * Dashboard leaves it unset and lets a click, or the first row, decide.
+   * Library leaves it unset and lets a click, or the first row, decide.
    */
   preferredDocumentId?: number | null;
   /**
    * With nothing chosen yet, mark the first document.
    *
-   * The Dashboard does, so the notes beside the column are never an empty pane
+   * The Library does, so the notes beside the column are never an empty pane
    * on a library that has rows. The PDF view does not: a click is what marks a
    * row there, and the open document arrives through `preferredDocumentId`.
    */
@@ -113,11 +129,33 @@ export type DocumentsColumnProps = {
   /**
    * The notes of the selected document, laid beside this column.
    *
-   * Only the Dashboard passes it. The element it returns is the column's
+   * Only the Library passes it. The element it returns is the column's
    * sibling, so the two panes split the tab. The PDF view leaves it out, and
    * the column is the whole panel.
    */
   notes?: (document: PdfDocumentListItem | null) => ReactNode;
+  /**
+   * A press on the page asks for the panel to be put away.
+   *
+   * Only a host that draws the column as an overlay passes this: the PDF view's
+   * panel is a drawer over the document, so once the reader is working on the paper
+   * they are done with the library (see `PdfDocumentsPanel`). The Library leaves it
+   * out — there is nothing to dismiss there.
+   */
+  onDismiss?: () => void;
+  /**
+   * The host's "the panel is up" flag, for a panel that slides in.
+   *
+   * The PDF view's overlay passes its own shown flag. Which folders the reader
+   * opened is theirs and is never forgotten — but a panel that is arriving shows
+   * them shut, and puts them back `FOLDS_REVEAL_MS` later, once the slide is over:
+   * a library's rows (and their page thumbnails) mounting into a box that is still
+   * travelling is what made raising it hitch.
+   *
+   * The Library passes nothing: its folders are always drawn as the reader left
+   * them, because nothing on that tab arrives with an animation.
+   */
+  foldsRevealSignal?: boolean;
 };
 
 export const DocumentsColumn = forwardRef<HTMLElement, DocumentsColumnProps>(function DocumentsColumn({
@@ -131,7 +169,10 @@ export const DocumentsColumn = forwardRef<HTMLElement, DocumentsColumnProps>(fun
   preferredDocumentId = null,
   selectFirst = false,
   notes,
+  onDismiss,
+  foldsRevealSignal,
 }, ref) {
+  const { openPicker } = useViewerCommands();
   const { data: allDocuments = [], isLoading, isError, error } = pdfDocumentApi.endpoints.listDocuments.useQuery();
   const { data: documentFolders = [] } = pdfDocumentFolderApi.endpoints.listPdfDocumentFolders.useQuery();
   const [reorderDocuments] = pdfDocumentApi.endpoints.reorderDocuments.useMutation();
@@ -184,6 +225,16 @@ export const DocumentsColumn = forwardRef<HTMLElement, DocumentsColumnProps>(fun
   const pagePreviewPointer = useRef({ x: 0, y: 0 });
   const pagePreviewOpen = useRef(false);
   const sectionRef = useRef<HTMLElement>(null);
+  /** The box the rows scroll in — the place the reader left, kept across a raising. */
+  const docScrollRef = useRef<HTMLDivElement | null>(null);
+  /**
+   * Where that box was last scrolled to.
+   *
+   * The column draws its rows shut while the panel is away (see `foldsRevealed`),
+   * and a scroll container that loses its content loses its offset with it — so the
+   * place is read off the box before it goes and written back when it returns.
+   */
+  const listScrollTop = useRef(0);
   const setSection = useCallback((node: HTMLElement | null) => {
     sectionRef.current = node;
     if (typeof ref === "function") ref(node);
@@ -218,7 +269,7 @@ export const DocumentsColumn = forwardRef<HTMLElement, DocumentsColumnProps>(fun
     setFilterTagId((id) => pruneMissingTag(id, allTags));
   }, [allTags]);
 
-  // The row a click marked, or — on the Dashboard — the first, so the notes
+  // The row a click marked, or — on the Library — the first, so the notes
   // beside the column are never an empty pane while the library has rows.
   const selectedDocument =
     documents.find((document) => document.id === selectedId) ??
@@ -365,24 +416,42 @@ export const DocumentsColumn = forwardRef<HTMLElement, DocumentsColumnProps>(fun
       window.clearTimeout(pagePreviewTimer.current);
       if (pagePreviewOpen.current) releasePagePreview();
     };
+    /* A press is the reader's decision, not a pointer in transit.
+     *
+     * The grace period a move is given exists for the walk from the thumbnail onto
+     * the card: the pointer leaves the icon and arrives on the box a moment later.
+     * A press outside both is something else — the reader is done with the box —
+     * and measuring it on the same clock made the card outlive the click that
+     * dismissed it, standing over whatever that click had just opened for a
+     * quarter of a second. So the press away hides it now; a press on the card, or
+     * on the thumbnail it came from, is still the card's.
+     */
+    const onPress = (event: MouseEvent) => {
+      pagePreviewPointer.current = { x: event.clientX, y: event.clientY };
+      if (pointerHoldsPreview()) {
+        cancelPreviewHide();
+        return;
+      }
+      hidePagePreview();
+    };
     // The pointer left the window altogether, and there will be no move to say so.
     const onLeaveWindow = () => {
       if (pagePreviewOpen.current) releasePagePreview();
     };
     window.addEventListener("mousemove", onMove, true);
-    window.addEventListener("mousedown", onMove, true);
+    window.addEventListener("mousedown", onPress, true);
     document.addEventListener("mouseleave", onLeaveWindow);
     return () => {
       window.removeEventListener("mousemove", onMove, true);
-      window.removeEventListener("mousedown", onMove, true);
+      window.removeEventListener("mousedown", onPress, true);
       document.removeEventListener("mouseleave", onLeaveWindow);
     };
-  }, [visible, cancelPreviewHide, pointerHoldsPreview, releasePagePreview]);
+  }, [visible, cancelPreviewHide, hidePagePreview, pointerHoldsPreview, releasePagePreview]);
 
   pagePreviewOpen.current = pagePreview !== null;
 
   // Escape puts the preview away while the pointer is still on it. The key is
-  // taken here, in front of the dashboard's other layers, so one press closes
+  // taken here, in front of the library's other layers, so one press closes
   // the popover and leaves the event log where it was. A field keeps the key:
   // Escape there still cancels the name or the filter. Hidden, the tab has no
   // preview and no claim on the key: it belongs to the viewer.
@@ -419,6 +488,81 @@ export const DocumentsColumn = forwardRef<HTMLElement, DocumentsColumnProps>(fun
     setTagManagerAnchor(null);
     hidePagePreview();
   }, [visible, hidePagePreview]);
+
+  /**
+   * The folds the reader opened are remembered; the panel just draws them late.
+   *
+   * `foldsRevealSignal` is the PDF overlay's "shown" flag. While the panel is down
+   * the column draws every folder shut — rows nobody is looking at need not be
+   * mounted — and when it is raised the folds are put back `FOLDS_REVEAL_MS` later,
+   * which is the length of the panel's own slide (see `PdfDocumentsPanel`). The
+   * panel therefore arrives empty and then opens at the place the reader left it,
+   * rather than dragging a wall of rows and thumbnails across the page with it.
+   *
+   * `openFolders` itself is never touched: this is a question of when the folds are
+   * drawn, not of which ones the reader chose.
+   */
+  const [foldsRevealed, setFoldsRevealed] = useState(foldsRevealSignal === undefined);
+  useEffect(() => {
+    if (foldsRevealSignal === undefined) {
+      setFoldsRevealed(true);
+      return;
+    }
+    if (!foldsRevealSignal) {
+      // Read the place while the rows are still drawn: the next render shuts them,
+      // and a short list has no scroll offset to speak of.
+      listScrollTop.current = docScrollRef.current?.scrollTop ?? listScrollTop.current;
+      setFoldsRevealed(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setFoldsRevealed(true), FOLDS_REVEAL_MS);
+    return () => window.clearTimeout(timer);
+  }, [foldsRevealSignal]);
+
+  // Put the reader back where they were once the folds are drawn again. A layout
+  // effect, because the rows' heights are what the offset means and a paint later
+  // is a paint the reader sees the top of the list in.
+  useLayoutEffect(() => {
+    const scroller = docScrollRef.current;
+    if (!scroller || !foldsRevealed) return;
+    if (scroller.scrollTop !== listScrollTop.current) scroller.scrollTop = listScrollTop.current;
+  }, [foldsRevealed]);
+
+  /**
+   * A press on the page puts the panel away.
+   *
+   * The overlay is a drawer: once the reader is working on the paper, the library
+   * has done its job, so a press anywhere outside it closes it — the light
+   * dismissal the popovers already have, on the press rather than the click so the
+   * panel is gone before the page answers.
+   *
+   * Three presses are kept:
+   *
+   * - the button that raised the panel (`[data-overlay-toggle]`): it toggles on its
+   *   own click, and dismissing here as well would shut the panel on the press and
+   *   open it again on the click;
+   * - the panel itself, seam included (`.pdf-documents-pane`);
+   * - anything the column itself is showing over the page — a row's menu, the tag
+   *   popover, the tag manager, the page preview, the tag suggestions. The first
+   *   press belongs to that layer, which puts itself away; the panel waits for the
+   *   next one, one layer at a time the way Escape steps back.
+   *
+   * A right-button press is not a dismissal: it opens a menu, and the menu is the
+   * answer the reader asked for.
+   */
+  useEffect(() => {
+    if (!visible || !onDismiss) return;
+    const onPress = (event: MouseEvent) => {
+      if (event.button !== 0) return;
+      if (menu || assignment || tagManagerAnchor || pagePreview) return;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (target.closest(".pdf-documents-pane, .tag-suggestions, [data-overlay-toggle]")) return;
+      onDismiss();
+    };
+    window.addEventListener("mousedown", onPress, true);
+    return () => window.removeEventListener("mousedown", onPress, true);
+  }, [assignment, menu, onDismiss, pagePreview, tagManagerAnchor, visible]);
 
   useEffect(
     () => () => {
@@ -600,7 +744,7 @@ export const DocumentsColumn = forwardRef<HTMLElement, DocumentsColumnProps>(fun
         ref={setSection}
         style={width != null ? { width } : undefined}
       >
-        {/* Right edge. The Dashboard draws it between this column and the notes;
+        {/* Right edge. The Library draws it between this column and the notes;
             the PDF view draws its own on the frame, and passes no handler. */}
         {onResizeStart && (
           <div
@@ -615,6 +759,23 @@ export const DocumentsColumn = forwardRef<HTMLElement, DocumentsColumnProps>(fun
 
         <header className="notes-head">
           <span className="notes-head-actions">
+            {/* A PDF that is not in the library yet. It is the filesystem half of
+                "open a PDF": the toolbar's Open PDF raises this library, and this
+                button is how a file joins it — imported, because the copy in the
+                library is the app's and the reader's own file stays where it was.
+                First in the row, ahead of the folder, the tag manager and the
+                filter, because it is the one control here that brings something
+                *in*. */}
+            <button
+              type="button"
+              className="ghost notes-head-button is-labeled"
+              title="Import a PDF from disk"
+              aria-label="Import PDF"
+              onClick={() => openPicker()}
+            >
+              <FilePlus size={14} aria-hidden />
+              <span className="notes-head-button-label">Import PDF</span>
+            </button>
             <button
               type="button"
               className="ghost notes-head-button"
@@ -701,13 +862,22 @@ export const DocumentsColumn = forwardRef<HTMLElement, DocumentsColumnProps>(fun
         )}
 
         {(visibleDocuments.length > 0 || documentFolders.length > 0) && (
-          <div className="notes-doc-scroll" onScroll={hidePagePreview}>
+          <div
+            className="notes-doc-scroll"
+            ref={docScrollRef}
+            onScroll={(event) => {
+              // Only the reader's own scrolling counts: letting the rows go clamps
+              // the box to the top, and that event is not a place to come back to.
+              if (foldsRevealed) listScrollTop.current = event.currentTarget.scrollTop;
+              hidePagePreview();
+            }}
+          >
             <DocumentFolderBoard
               folders={folderSections}
               ungrouped={ungroupedDocuments}
               allDocumentIds={documents.map((document) => document.id)}
               filtering={filtering}
-              open={openFolders}
+              open={foldsRevealed ? openFolders : NO_FOLDS}
               renamingFolderId={renamingFolderId}
               onToggle={(id) => {
                 setOpenFolders((current) => {

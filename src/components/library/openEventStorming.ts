@@ -1,5 +1,5 @@
 /**
- * The dashboard's "Flow" button: the event-storming diagram, in a window of its
+ * The library's "Flow" button: the event-storming diagram, in a window of its
  * own.
  *
  * The diagram is the backend's own page, served beside its API, so opening it is

@@ -101,10 +101,10 @@ export function AnnotationMarkdownDialog({
 /**
  * What stands in the popup's place while its chunk is on its way: the notes
  * column's own veil and message, so the first open is a dialog arriving rather
- * than an empty backdrop. Escape drops it, exactly as it drops the dialog.
+ * than an empty backdrop. Escape and ⌘W drop it, exactly as they drop the dialog.
  */
 function DialogLoading({ onCancel }: { onCancel: () => void }) {
-  useMarkdownShortcuts({ onEscape: onCancel });
+  useMarkdownShortcuts({ onEscape: onCancel, onClose: onCancel });
   return (
     <div className="note-backdrop" aria-busy="true">
       <div className="note-loading">Loading the annotation editor…</div>

@@ -297,7 +297,7 @@ export function usePdfDocumentSession({
    * moving or renaming a file the reader picked cannot break that document later.
    *
    * Returns whether a document ended up on screen, which is what callers that
-   * have something to do afterwards (the Dashboard tab parking a strip) need to know:
+   * have something to do afterwards (the Library tab parking a strip) need to know:
    * a legacy document's path changes during the open, so the caller cannot
    * compare paths itself.
    *

@@ -31,7 +31,7 @@
      keeps one tone whatever scrolls past it. Retune it with that rung. */
   --bg-foot: #313035;
   /* The notes surfaces, shared by the two hosts of the notes list — the docked
-     column and the Dashboard tab — because they are the same pane, tray and cards in
+     column and the Library tab — because they are the same pane, tray and cards in
      both. The pane sits a step below the app's own surface: opaque rather than
      glass, because a translucent column took its colour from whatever page was
      behind it. The cards are the brightest rung, and the only coloured one. */
@@ -83,7 +83,7 @@
      from a mid-grey surround, not just from a near-black one. */
   --shadow: 0 18px 50px rgba(0, 0, 0, 0.42);
   /* The corner of a chrome control: the toolbar pills (Flow, Events) and every
-     button and field in the Dashboard. One number, because these get retuned
+     button and field in the Library. One number, because these get retuned
      together. Panels, cards, list rows and tag chips keep their own radii. */
   --control-radius: 4px;
   /* The annotation pin's ink, which is also the ink of the writing beside it: a pin
@@ -172,8 +172,10 @@ textarea {
    "Overlay"), so the content starts at the very top edge and the traffic
    lights are painted over it. This strip is the drag surface that replaces
    the title bar, and the only place the document name is shown.
-   The horizontal padding is the traffic-light gutter: it keeps the centred
-   title clear of the buttons, which sit ~78px in from the left.
+   The horizontal padding is the traffic-light gutter: it keeps the title clear
+   of the buttons, which sit ~78px in from the left. The gutter is also where the
+   app's door stands — Open PDF, at the far side of the three lights (see the
+   rules under this one).
    No rule under it: the strip and the toolbar below are one block of window
    chrome, and a line there only drew attention to a seam the reader has no
    reason to see. The strip says it is grabbable with its hover instead. */
@@ -188,6 +190,37 @@ textarea {
   padding: 0 8px 0 88px;
   background: var(--bg-elev);
   transition: background-color 140ms ease;
+}
+
+/* Open PDF, standing in the gutter to the right of the traffic lights.
+   It is a step smaller than the toolbar's pills: its neighbours up here are the
+   12px title and the 11px view switch, and the toolbar's 13px pill read as a row
+   that had drifted up into the chrome. */
+.titlebar > .toolbar-cluster button {
+  margin: 0;
+  padding: 2px 9px;
+  font-size: 12px;
+}
+
+/* Pressed, the door is a fill and no outline — the row's treatment
+   (`.toolbar button.active`), for the same reason: this control has no bordered
+   neighbours to make a ring close, and the fill already says the library is up.
+   Its resting fill stays: the strip is the window's furniture, and this is the one
+   control on it that opens something. */
+.titlebar > .toolbar-cluster button.active,
+.titlebar > .toolbar-cluster button.active:hover {
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.24);
+}
+
+/* The Library tab keeps the button's slot and not the button: the overlay it
+   raises is drawn in the PDF view, so there is nothing up here to raise from that
+   tab. `visibility` rather than removal is what keeps the box, which is what
+   keeps the centred title from sliding every time the tab changes — and it also
+   takes the button out of the tab order and out of the pointer's way, so a press
+   on the empty slot falls through to the strip and drags the window. */
+.titlebar.is-library > .toolbar-cluster {
+  visibility: hidden;
 }
 
 /* ─── Window buttons (Windows) ──────────────────────────────────────────── */
@@ -207,10 +240,9 @@ html[data-os="windows"] .titlebar {
 }
 
 /* The strip's centre pane is only centred in the space *left over* by the
-   furniture on its right, not in the window. On macOS the 88px traffic-light
-   gutter roughly balances the view switch, so the title lands near the middle;
-   on Windows the gutter is 8px while the switch and the three 44px window
-   buttons take ~239px, which left the title about 120px left of centre.
+   furniture on its right, not in the window. On Windows the 8px gutter while the
+   switch and the three 44px window buttons take ~239px left the title about
+   120px left of centre.
 
    This spacer mirrors that right-hand furniture on the left, so the flexed
    centre pane is centred in the whole bar. It is scoped away from
@@ -326,8 +358,8 @@ html[data-os="windows"] .notes-window-titlebar {
      up to.
    *
    * The two views swap one chrome row for the other — the PDF's controls for the
-   * Dashboard's backend tools — so the panes must not step as the tab changes. A
-   * height taken from the row's own contents cannot promise that: the Dashboard's
+   * Library's backend tools — so the panes must not step as the tab changes. A
+   * height taken from the row's own contents cannot promise that: the Library's
    * row holds two pills, and a packaged build's holds none. So it is written down
    * once, as the PDF row's own height, and every row comes up to it — the zoom
    * stepper's 26px box, the 3px this row gives every button above and below it,
@@ -350,7 +382,7 @@ html[data-os="windows"] .notes-window-titlebar {
    stacked bars — the lower one lit, the strip above it still dark.
 
    There is no wrapper to hang that state on (each tab brings its own row: the
-   PDF view's, and the Dashboard's), so the state is read from the window down
+   PDF view's, and the Library's), so the state is read from the window down
    with `:has()` — WebKit has had it since 15.4 — and painted onto whichever rows
    exist. The hovered value is opaque rather than the
    toolbar's 88% glass: the row sits above the page in the layout, never over it,
@@ -369,6 +401,24 @@ html[data-os="windows"] .notes-window-titlebar {
    toggle to the right edge. */
 .toolbar button {
   margin-block: 3px;
+}
+
+/* A row's controls, as one centred group (see `PdfToolbar` and the Library's).
+   It takes the row's slack and divides it evenly either side of the clusters,
+   which is what centres them; without it a row is a left-aligned run of pills
+   with the whole right half of the window empty behind them — and the PDF row,
+   whose Open PDF button used to anchor its start, is the one that showed it.
+   Both rows use it, so the chrome does not step as the tab changes.
+   In the PDF row the notes toggle is deliberately outside it: that control opens
+   a column docked to the window's right edge, so it stays at that edge, and the
+   group is centred in the room the toggle leaves. */
+.toolbar-main {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  gap: 6px;
 }
 
 /* Groups are separated by space only: no rounded box, no panel background. The
@@ -442,7 +492,7 @@ html[data-os="windows"] .notes-window-titlebar {
 }
 
 /* Single Page and Two Pages, as two icons. The margin keeps them a step away
-   from the zoom-out control that follows. The chosen one takes button.active. */
+   from the zoom-out control that follows. */
 .page-layout-bar {
   display: flex;
   align-items: center;
@@ -458,13 +508,25 @@ html[data-os="windows"] .notes-window-titlebar {
   padding: 0;
   border: 1px solid transparent;
   border-radius: var(--control-radius);
-  background: rgba(255, 255, 255, 0.1);
+  background: transparent;
   color: var(--text);
   cursor: pointer;
+  transition: background-color 120ms ease;
 }
 
 .page-layout-button:hover {
   background: rgba(255, 255, 255, 0.17);
+}
+
+/* The chosen arrangement is a fill, like every other pressed control in the row
+   (`.toolbar button.active`). What is its own is that these two are one control
+   with two positions: the fill moves between them, rather than marking two
+   independent switches as on and off.
+   The `:hover` pair keeps the filled one from dimming back to the hover tone when
+   the pointer rests on it: it is the state, not a thing under the pointer. */
+.page-layout-button.active,
+.page-layout-button.active:hover {
+  background: rgba(255, 255, 255, 0.24);
 }
 
 .page-layout-glyph {
@@ -480,12 +542,10 @@ button.icon {
      larger radii. */
   border-radius: var(--control-radius);
   color: var(--text);
-  /* Every control in the chrome carries a light fill rather than nothing. A
-     button that is invisible until it is hovered reads as a label, and this row
-     has real labels beside it already (the zoom and strip readouts), so the two
-     were being read as the same kind of thing. The hover and active states sit
-     above this fill rather than on top of nothing, which is why they are
-     brighter than they used to be. */
+  /* A control's own fill, a step above whatever it stands on: what a pill wears in
+     a panel, a dialog or the empty state. The window's chrome rows opt out of it —
+     see `.toolbar button` below, where the row is a strip of controls beside their
+     own readouts and a fill at rest made every one of them look pressed. */
   background: rgba(255, 255, 255, 0.1);
   cursor: pointer;
   transition: 120ms ease;
@@ -535,6 +595,38 @@ button.active {
   border-color: rgba(255, 255, 255, 0.32);
   background: rgba(255, 255, 255, 0.24);
   color: var(--text);
+}
+
+/* The chrome rows' controls are flat. The title strip and the row under it are one
+   piece of window furniture, and a run of filled pills across it read as a second
+   toolbar of buttons rather than as the window's controls: nothing in the row is
+   "on" until it is pressed, so nothing carries a fill until the pointer is on it.
+   The rules are stated as a set — rest, hover, state — because the three have to
+   win over the component rules above (`.page-layout-button`, `.notes-toggle`,
+   `button.active`) in this order, and a flat rule alone would flatten the states
+   with it.
+   The title strip's Open PDF is not in this row: it is a `.primary` in `.titlebar`,
+   the way into the library rather than a control over the page, and it keeps its
+   fill. */
+.toolbar button {
+  background: transparent;
+}
+
+.toolbar button:hover {
+  background: rgba(255, 255, 255, 0.17);
+}
+
+/* A pressed control is its fill and nothing else. `button.active`'s outline is for
+   a control somewhere else — a dialog's chosen tab, a panel's selected pill —
+   where the neighbours all wear a border and the ring completes them. The row has
+   no borders on its controls, so a ring around the pressed one was a box drawn
+   around a state that the fill already says.
+   The fill is kept under the pointer too: 0.17 is "the pointer is here", and what
+   the control *is* outranks that. */
+.toolbar button.active,
+.toolbar button.active:hover {
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.24);
 }
 
 button:disabled {
@@ -680,6 +772,10 @@ button:disabled {
   height: 100%;
   cursor: ew-resize;
   z-index: 3;
+  /* The band comes and goes in a third of a second, both ways: the same timing on
+     every seam in the window, so a pointer travelling from the rail to the notes
+     column sees one gesture, not two different ones. */
+  transition: background-color 300ms ease;
 }
 
 .thumbs-resizer:hover,
@@ -689,27 +785,69 @@ button:disabled {
   background: color-mix(in srgb, var(--neutral) 45%, transparent);
 }
 
-/* The library, standing where the pages rail stands. Same tray as the Dashboard's
-   documents column, with the backend's status line at its foot — the line the
-   pages rail carried, so folding the pages away does not fold the health away.
-   The width is inline; half the workspace is as wide as it may look. */
+/* The library, raised over the page from the window's left edge.
+   An overlay, not a column: it takes no width out of the row, so raising it
+   mid-read does not reflow the page under the reader's eyes. Same tray as the
+   Library's documents column, and no status line at its foot: this panel is the
+   reader's library, not the window's health — the pages rail keeps that line. The
+   width is inline and the shadow says it stands over the page rather than beside
+   it; half the workspace is as wide as it may look. */
 .pdf-documents-pane {
-  position: relative;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 10;
   display: flex;
   flex-direction: column;
-  flex: 0 0 auto;
   min-width: 240px;
   max-width: 50%;
   min-height: 0;
   border-right: 1px solid var(--line);
   background: var(--notes-tray);
+  box-shadow: 10px 0 28px rgba(0, 0, 0, 0.42);
+  /* Both directions, one transition: opening is this class coming off, closing is
+     it going back on, so the panel leaves by the edge it arrived from instead of
+     being cut away. The close used to be a cut because `display: none` cannot be
+     animated.
+     `visibility` is in the list so a shut panel is out of the tab order and out
+     of the accessibility tree; on the way out it waits for the slide (see the
+     hidden rule), which is what keeps the close drawn. */
+  visibility: visible;
+  opacity: 1;
+  transform: translateX(0);
+  transition:
+    transform 100ms ease-out,
+    opacity 100ms ease-out,
+    visibility 0s linear;
+}
+
+/* The first opening mounts the panel already open, in the same frame the toolbar's
+   button is pressed, so there is no value to slide from unless the engine is told
+   one. This is that value. It is a progressive enhancement: an engine without
+   `@starting-style` draws the panel in place, exactly what the open animation did
+   before the close had one. */
+@starting-style {
+  .pdf-documents-pane {
+    opacity: 0.5;
+    transform: translateX(-100%);
+  }
 }
 
 .pdf-documents-pane.is-hidden {
-  display: none;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-100%);
+  /* Same slide, same length; the mask waits it out rather than clipping the panel
+     the instant the button says shut. */
+  transition:
+    transform 100ms ease-in,
+    opacity 100ms ease-in,
+    visibility 0s linear 100ms;
 }
 
-/* The column fills the frame. Its own max-width is for the Dashboard's split,
+/* The column fills the frame. Its own max-width is for the Library's split,
    where it shares the tab with the notes; here the frame is the width. */
 .pdf-documents-pane > .notes-documents {
   flex: 1 1 auto;
@@ -2349,11 +2487,11 @@ canvas[data-painting] {
 
 /* The PDF view is kept mounted and hidden rather than unmounted: the rendered
    page canvases and the scroll position are worth more than the saved paint. The
-   Dashboard keeps its place the same way once it has been opened (see
-   `.dashboard.is-hidden`), so a tab switch costs neither tab anything. */
+   Library keeps its place the same way once it has been opened (see
+   `.library.is-hidden`), so a tab switch costs neither tab anything. */
 /* The row under the chrome: the tab that is on screen, and the event log docked
    beside it. The two share the window's width, so the log takes its room from the
-   page or from the Dashboard's two panes depending on which one is showing. */
+   page or from the Library's two panes depending on which one is showing. */
 .app-body {
   display: flex;
   flex: 1 1 auto;
@@ -2380,7 +2518,7 @@ canvas[data-painting] {
   display: none;
 }
 
-/* The open PDFs, under the PDF view's toolbar and nowhere else. The Dashboard
+/* The open PDFs, under the PDF view's toolbar and nowhere else. The Library
    is a different column of the window, so this strip is not in it. The row is
    flush with the toolbar: no gap above a tab, and no edge between tabs — the
    close control is what ends one and starts the next. A long list scrolls
@@ -2506,12 +2644,12 @@ canvas[data-painting] {
   color: var(--text);
 }
 
-/* ─── Dashboard tab ─────────────────────────────────────────────────────────── */
+/* ─── Library tab ─────────────────────────────────────────────────────────── */
 
 /* The tab is its chrome row over its two panes, in the same column the PDF view
    stacks its toolbar over its workspace: switching tabs moves one row to the
    other, it does not move the panes. */
-.dashboard {
+.library {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -2524,7 +2662,7 @@ canvas[data-painting] {
    the place each list is scrolled to are the reader's, and a tab switch is not a
    reason to lose them. Out of the row while hidden, so the PDF view beside it
    takes the whole width and the event log stays where it was. */
-.dashboard.is-hidden {
+.library.is-hidden {
   display: none;
 }
 
@@ -2556,9 +2694,11 @@ canvas[data-painting] {
   background: var(--notes-tray);
 }
 
-/* The right edge of the rail, the same grab edge as the docked columns' left one
-   (see `.doc-notes-resizer`): the rail's own border is under this, so at rest it
-   reads as one heavier edge rather than two, and it thickens under the pointer.
+/* The right edge of the rail, marked the way the pages rail's seam is
+   (`.thumbs-resizer`): the rail's own hairline is the seam at rest, and the grab
+   edge takes a soft band under the pointer — no bar standing on the edge the rest
+   of the time, which made the column read as a pane with a divider stuck down its
+   side rather than as a pane the reader can take hold of.
    The target lives inside the rail, so the notes' own scrollbar keeps its own
    presses. Ten pixels is the rail's own right padding, so a document's name still
    starts clear of the target. */
@@ -2573,35 +2713,32 @@ canvas[data-painting] {
   touch-action: none;
 }
 
-/* Anchored to the seam, so thickening it eats into the rail's own padding and
-   never into the notes. */
+/* The band is the pages rail's own seven pixels rather than the ten the target is:
+   it is a mark for the seam, not a redrawing of the grab area, and the pages rail's
+   weight is the weight the rest of the window uses. Anchored to the seam, so it eats
+   into the rail's right padding and never into the notes. */
 .notes-documents-resizer::before {
   content: "";
   position: absolute;
   top: 0;
   right: 0;
-  width: 5px;
+  width: 7px;
   height: 100%;
-  background: color-mix(in srgb, var(--neutral) 55%, transparent);
-  transition:
-    background-color 120ms ease,
-    width 120ms ease;
+  background: transparent;
+  transition: background-color 300ms ease;
 }
 
 .notes-documents-resizer:hover::before,
 .notes-documents-resizer:active::before {
-  width: 10px;
-  background: color-mix(in srgb, var(--neutral) 95%, transparent);
+  background: color-mix(in srgb, var(--neutral) 45%, transparent);
 }
 
-/* The seam's line is drawn *inside* the rail — five pixels of it at rest, ten
-   under the pointer — so it eats into the rail's own right edge. The content
-   therefore keeps those five pixels plus the inset the left side already has:
-   the gap from a row's edge to the seam is then the same as its gap to the pane's
-   left edge, and nothing sits under the grab target. The steps are added on top
-   of each part's own padding (`8px` for the list, `12px` for the header and the
-   messages) rather than shrinking the rail's box, so the header's rule still
-   runs all the way to the seam. */
+/* The band a hovered seam draws lies *inside* the rail — the pages rail's seven
+   pixels of it, nothing at rest. The content keeps clear of it (the list's own `8px`
+   and the header's `12px`, plus five more), so nothing ever sits under the band and
+   the gap from a row's edge to the seam stays the same as its gap to the pane's left
+   edge. The steps are added on top of each part's own padding rather than shrinking
+   the rail's box, so the header's rule still runs all the way to the seam. */
 .notes-documents .notes-doc-list {
   padding-right: 13px;
 }
@@ -2704,6 +2841,11 @@ canvas[data-painting] {
   padding: 6px 12px;
   border-bottom: 1px solid var(--line);
   font-size: 13px;
+  /* The row can be as narrow as the documents column is allowed to be dragged,
+     and its controls do not shrink. Its width therefore decides how much of it
+     the labelled control may spend (see the `@container` rule by the label);
+     containment is safe because the header is stretched by its column. */
+  container-type: inline-size;
 }
 
 .notes-head-title {
@@ -2732,6 +2874,44 @@ canvas[data-painting] {
 
 .notes-head-button:hover {
   color: var(--text);
+}
+
+/* The documents header's one labelled control. "Import PDF" is not a tool for
+   the rows already in the library, it is the way a file joins it, and the words
+   say that better than a fourth glyph would. It keeps the icon-button pill, so it
+   sits on the row rather than standing out of it. */
+.notes-head-button.is-labeled {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  padding: 3px 8px;
+  /* It brings a file in; the folder, the tag manager and the filter after it work
+     on the rows already here. The free width of the row goes between the two: the
+     button stays at the row's start and the rest of the group is pushed to its
+     end, so the two kinds read apart however wide the column is. */
+  margin-right: auto;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* Narrow — the Library's column dragged down, or a small window — the words go
+   and the glyph stays. The filter beside them is the reason: a tag field squeezed
+   under its floor is unusable, where a button without its label is still the same
+   button, and its title still says what it does.
+   The number is the row's *content* box (container queries measure the box inside
+   the padding): the labelled button, the two glyph buttons, their gaps, and the
+   tag field's own floor. Below it the words would push the field under that
+   floor, or spill into the row's right padding. It follows the label: "Import PDF"
+   asks for a step more width than the "New PDF" it is named for, and the words go
+   that much sooner. */
+@container (max-width: 265px) {
+  .notes-head-button.is-labeled {
+    padding: 3px;
+  }
+
+  .notes-head-button-label {
+    display: none;
+  }
 }
 
 .notes-count {
@@ -3174,7 +3354,12 @@ canvas[data-painting] {
 
 /* The list's small pills: "Collapse all" and "Export HTML".
    `.notes-tool-button` is what a new one joins; the older name stays on the
-   toggle so nothing has to be rewritten to gain the shared look. */
+   toggle so nothing has to be rewritten to gain the shared look.
+   No outline: the fill is what says "control" here, the same light one the notes
+   header's buttons wear, so the pills above the list and the ones on it are one
+   family. The 1px stays and is transparent rather than being dropped, which is
+   what keeps these the same height as those buttons and the row from stepping as
+   the filter beside them gains and loses its own edge. */
 .notes-folder-tools-toggle,
 .notes-tool-button {
   display: inline-flex;
@@ -3182,21 +3367,18 @@ canvas[data-painting] {
   gap: 5px;
   align-items: center;
   padding: 3px 8px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--control-radius);
-  /* The same light fill the toolbar's pills wear, so "Collapse all" and "Export
-     HTML" read as controls here too. */
   background: rgba(255, 255, 255, 0.1);
   color: var(--muted);
   font: inherit;
   font-size: 12px;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 .notes-folder-tools-toggle:hover,
 .notes-tool-button:hover {
-  border-color: rgba(255, 255, 255, 0.24);
   background: rgba(255, 255, 255, 0.17);
   color: var(--text);
 }
@@ -3208,7 +3390,6 @@ canvas[data-painting] {
 }
 
 .notes-tool-button:disabled:hover {
-  border-color: var(--line);
   background: rgba(255, 255, 255, 0.1);
   color: var(--muted);
 }
@@ -3220,8 +3401,8 @@ canvas[data-painting] {
 /* The notes surface's own filter field, in the tools row immediately left of the
    folder buttons.
    It is a reading tool, not a query: the cards are already in the list and the
-   field hides the ones whose markdown does not answer. It wears the pills' outline
-   and fill and gives up width first (down to a floor, see below), so it sits
+   field hides the ones whose markdown does not answer. It wears a field's outline
+   and the pills' fill and gives up width first (down to a floor, see below), so it sits
    beside them at the column's usual width and the row wraps once even the floor no
    longer fits. The input inside gives up its own border, so the two read as one
    control, and `focus-within` is what brightens it — the input has no outline. */
@@ -3863,7 +4044,7 @@ body.is-dragging-folder * {
      twice: 6px, here and there. */
   border-radius: 6px;
   /* The brightest rung of the notes ladder. It is the same value in both hosts — the
-     docked column and the Dashboard tab are the same list, read in two places — so it
+     docked column and the Library tab are the same list, read in two places — so it
      comes from the theme rather than from a per-host variable that could drift.
      Hover and the editing state move up to `--notes-card-raised`. */
   background: var(--notes-card);
@@ -3884,7 +4065,7 @@ body.is-dragging-folder * {
      A mask, not a dot of colour. A dot would have to be painted in the colour of
      whatever is behind the card, and that is not one colour: a card sits on a folder
      (`--notes-folder-surface`), on that folder being pointed at, on one a strip is
-     being dragged over, on the Dashboard's own surface, and — for an open card — the
+     being dragged over, on the Library's own surface, and — for an open card — the
      hole lies over the preview's white paper, so a painted circle would have to be
      white there. Masking subtracts the pixels instead of covering them: the hole is a
      hole in every one of those states and has to know none of them.
@@ -5174,7 +5355,7 @@ body.is-resizing-note * {
   border-left: 1px solid var(--line);
   /* The darkest surface in the app, and opaque on purpose: the cards — the
      brightest rung — are what is read on it, and these three surfaces are exactly
-     what the Dashboard tab paints. */
+     what the Library tab paints. */
   background: var(--notes-pane);
   /* The gutter the column's content starts from. The grab strip sits in it (the
      resizer is 10px, pinned to the seam), so nothing begins under the handle: a
@@ -5263,11 +5444,11 @@ body.is-resizing-note * {
   }
 }
 
-/* A docked column's grab edge — the border itself, shared by both columns
+/* A docked column's grab edge — the seam itself, shared by both columns
    (`Notes of this PDF` and the event log) because the gesture is the same one.
-   The left border *is* the handle: the rule beside it is drawn a step brighter
-   than the hairline every other divider wears, runs the column's full height, and
-   thickens under the pointer. Nothing else is added to say so.
+   It is marked exactly the way the pages rail's seam is (`.thumbs-resizer`): the
+   column's own hairline at rest, and the rail's seven pixels of soft band under the
+   pointer. Nothing stands on the edge the rest of the time.
    Its target lives *inside* the column, not across the seam: on the other side is
    the page's own scrollbar, and a handle hanging over it would swallow the presses
    meant for it. Ten pixels is the column's own left padding, so the content still
@@ -5284,30 +5465,26 @@ body.is-resizing-note * {
   touch-action: none;
 }
 
-/* The border: the panel's own hairline is under this, so at rest it reads as one
-   heavier, brighter edge rather than as two lines — the one vertical rule in the
-   column that looks like something you can take hold of. Anchored to the seam, so
-   thickening it eats into the column's own padding and never into the page. */
+/* The band is the pages rail's seven pixels rather than the ten the target is: it
+   marks the seam, it does not redraw the grab area. Anchored to the seam, so it
+   eats into the column's own padding and never into the page. */
 .doc-notes-resizer::before,
 .event-log-resizer::before {
   content: "";
   position: absolute;
   top: 0;
   left: 0;
-  width: 5px;
+  width: 7px;
   height: 100%;
-  background: color-mix(in srgb, var(--neutral) 55%, transparent);
-  transition:
-    background-color 120ms ease,
-    width 120ms ease;
+  background: transparent;
+  transition: background-color 300ms ease;
 }
 
 .doc-notes-resizer:hover::before,
 .doc-notes-resizer:active::before,
 .event-log-resizer:hover::before,
 .event-log-resizer:active::before {
-  width: 10px;
-  background: color-mix(in srgb, var(--neutral) 95%, transparent);
+  background: color-mix(in srgb, var(--neutral) 45%, transparent);
 }
 
 /* A toolbar pill whose label follows a glyph — `Flow` today, and whatever gains
@@ -5692,10 +5869,22 @@ body.is-resizing-note * {
 }
 
 /* The documents header is the only one with a field in it. The actions fill the
-   row, and the tag field takes their spare width, so the field grows with the
-   rail and shrinks with it to its own floor. */
+   row, which is what leaves free width for the Import PDF button's auto margin to
+   take: that button stays at the row's start, and the folder, the tag manager and
+   the filter after it are pushed to its end. The filter itself is a fixed width
+   (see below) rather than the stretch that used to make it as wide as the
+   column. */
 .notes-documents > .notes-head .notes-head-actions {
   flex: 1 1 auto;
+}
+
+/* The tag filter is a field, not a pane: it holds the one tag name being typed,
+   and the matches open under it in their own box. Stretching it to the column's
+   width made the row look like it had a title missing. It keeps a fixed length
+   and only gives width back when the column is too narrow for the controls
+   beside it — the floor is its own, below. */
+.notes-documents > .notes-head .notes-tag-search {
+  flex: 0 1 180px;
 }
 
 /* The border belongs to the box, not the input, so the funnel and the text read

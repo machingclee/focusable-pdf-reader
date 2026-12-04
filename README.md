@@ -13,15 +13,14 @@ Apple Silicon, with [Homebrew](https://brew.sh):
 
 ```bash
 brew install --cask machingclee/tap/pdf-focus-viewer
-```
-
-The app is ad-hoc signed and not notarized, so Gatekeeper blocks the first launch. Clear quarantine once:
-
-```bash
 xattr -cr "/Applications/PDF Focus Viewer.app"
 ```
 
-Upgrade with `brew upgrade --cask pdf-focus-viewer`.
+Upgrade with
+
+```
+brew upgrade --cask pdf-focus-viewer
+```
 
 ## Dev
 
@@ -50,32 +49,34 @@ bun bundle:win    # Windows: NSIS setup and MSI  →  src-tauri/target/release/b
 
 `⌘` is Ctrl on Windows, `⌥` is Alt, and `⇧` is Shift.
 
-| Action | Keys |
-| --- | --- |
-| Open a PDF | `⌘O` / `Ctrl+O` |
-| Open in a new window | `⌘N` / `Ctrl+N` |
-| Find | `⌘F` / `Ctrl+F` |
-| Find next / previous | `⌘G` / `⌘⇧G` |
-| Focus mode on | double-click a paragraph, or `⌘` + drag; `Esc` closes it |
-| Toggle the highlight pen | `H`, or right-click → Toggle highlight |
-| Thinner / thicker highlight brush | `[` / `]` while the pen is down |
-| Annotation tool (pin text anywhere) | `A`, or right-click → Add annotation |
-| Edit an annotation | double-click the pin, or right-click → Edit with preview |
-| Save a note or annotation | `⌘S` or `⌘↵` |
-| Annotation text size | right-click the pin → Text size (per pin, 5–13 pt) |
-| Copy a note as a picture | right-click the note card → Copy as PNG |
-| Step back one layer (strip → event log → menu → find → notes column) | `Esc` |
-| Zoom in / out, fit width | `⌘+` / `⌘-`, `⌘0` |
-| Strip taller / shorter | `]` / `[` |
-| Strip by 1 pt / ×3 | `⌥]` `⌥[` / `⌘]` `⌘[` |
-| Move strip | `↑` / `↓` |
-| Move strip 1 px | `⌥↑` / `⌥↓` |
-| Undo / redo | `⌘Z` / `⌘Y`, or `⌘⇧Z` |
-| Back / forward through reading places (page, strip, notes column) | `⌥←` / `⌥→` |
-| PDF tab / Dashboard tab | `⌘1` / `⌘2` |
-| Pages rail | `⌘B`, or `T` |
-| Notes column | `⌘⌥B` |
-| Notes in a window of their own | `⌘⌥⇧B` |
-| Note editor: preview / hide preview | `⌘B` / `⌘⌥B` |
-| Note editor: find, cancel, close | `⌘F`, `Esc`, `⌘W` |
-| Note editor: text size | `⌘+` / `⌘-`, `⌘0` |
+| Action                                                               | Keys                                                     |
+| -------------------------------------------------------------------- | -------------------------------------------------------- |
+| Open a PDF                                                           | `⌘O` / `Ctrl+O`                                          |
+| Open in a new window                                                 | `⌘N` / `Ctrl+N`                                          |
+| Find                                                                 | `⌘F` / `Ctrl+F`                                          |
+| Find next / previous                                                 | `⌘G` / `⌘⇧G`                                             |
+| Focus mode on                                                        | double-click a paragraph, or `⌘` + drag; `Esc` closes it |
+| Toggle the highlight pen                                             | `H`, or right-click → Toggle highlight                   |
+| Thinner / thicker highlight brush                                    | `[` / `]` while the pen is down                          |
+| Annotation tool (pin text anywhere)                                  | `A`, or right-click → Add annotation                     |
+| Edit an annotation                                                   | double-click the pin, or right-click → Edit with preview |
+| Save a note or annotation                                            | `⌘S` or `⌘↵`                                             |
+| Annotation text size                                                 | right-click the pin → Text size (per pin, 5–13 pt)       |
+| Copy a note as a picture                                             | right-click the note card → Copy as PNG                  |
+| Step back one layer (strip → event log → menu → find → notes column) | `Esc`                                                    |
+| Zoom in / out, fit width                                             | `⌘+` / `⌘-`, `⌘0`                                        |
+| Strip taller / shorter                                               | `]` / `[`                                                |
+| Strip by 1 pt / ×3                                                   | `⌥]` `⌥[` / `⌘]` `⌘[`                                    |
+| Move strip                                                           | `↑` / `↓`                                                |
+| Move strip 1 px                                                      | `⌥↑` / `⌥↓`                                              |
+| Undo / redo                                                          | `⌘Z` / `⌘Y`, or `⌘⇧Z`                                    |
+| Back / forward through reading places (page, strip, notes column)    | `⌥←` / `⌥→`                                              |
+| PDF tab / Library tab                                                | `⌘1` / `⌘2`                                              |
+| Close the PDF on screen (or the window, with none open)              | `⌘W`                                                     |
+| Close the window                                                     | `⇧⌘W`                                                    |
+| Pages rail                                                           | `⌘B`, or `T`                                             |
+| Notes column                                                         | `⌘⌥B`                                                    |
+| Notes in a window of their own                                       | `⌘⌥⇧B`                                                   |
+| Note editor: preview / hide preview                                  | `⌘B` / `⌘⌥B`                                             |
+| Note editor: find, cancel, close                                     | `⌘F`, `Esc`, `⌘W`                                        |
+| Note editor: text size                                               | `⌘+` / `⌘-`, `⌘0`                                        |

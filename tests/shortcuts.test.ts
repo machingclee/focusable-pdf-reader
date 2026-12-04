@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  closeTabShortcut,
   draftOwnsKey,
   panelShortcut,
   pressSurface,
@@ -63,6 +64,20 @@ describe("panelShortcut", () => {
     expect(reopenTabShortcut(key({ code: "KeyB", metaKey: true, shiftKey: true }))).toBe(false);
   });
 
+  test("Command+W closes the PDF tab on screen", () => {
+    expect(closeTabShortcut(key({ code: "KeyW", metaKey: true }))).toBe(true);
+    expect(closeTabShortcut(key({ code: "KeyW", ctrlKey: true }))).toBe(true);
+    expect(closeTabShortcut(key({ code: "KeyW" }))).toBe(false);
+    expect(closeTabShortcut(key({ code: "KeyW", metaKey: true, altKey: true }))).toBe(false);
+    expect(closeTabShortcut(key({ code: "KeyT", metaKey: true }))).toBe(false);
+  });
+
+  test("Command+Shift+W is the window's, not the tab's", () => {
+    // ⇧⌘W is the File menu's "Close Window" (`appMenu.ts`); the two chords must
+    // never be the same press.
+    expect(closeTabShortcut(key({ code: "KeyW", metaKey: true, shiftKey: true }))).toBe(false);
+  });
+
   test("Option+Left and Option+Right walk the scroll marks", () => {
     expect(scrollHistoryShortcut(key({ code: "ArrowLeft", altKey: true }))).toBe(-1);
     expect(scrollHistoryShortcut(key({ code: "ArrowRight", altKey: true }))).toBe(1);
@@ -102,7 +117,7 @@ describe("pressSurface", () => {
     expect(pressSurface(targetIn(".page"))).toBe("page");
   });
 
-  test("the docked column and the Dashboard's pane are the notes surfaces", () => {
+  test("the docked column and the Library's pane are the notes surfaces", () => {
     expect(pressSurface(targetIn(".doc-notes"))).toBe("notes");
     expect(pressSurface(targetIn(".notes"))).toBe("notes");
     expect(pressSurface(targetIn(".pdf-documents-pane"))).toBe("notes");

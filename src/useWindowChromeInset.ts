@@ -3,7 +3,7 @@ import { useLayoutEffect } from "react";
 /**
  * The bottom of the window's drag chrome, in CSS px.
  *
- * A row with no box — the PDF view's toolbar while the Dashboard is showing,
+ * A row with no box — the PDF view's toolbar while the Library is showing,
  * `display: none` — is skipped, so the edge is the chrome that is actually on
  * screen. The value is rounded up: a fraction of a pixel left covered would be
  * the strip the pointer has to grab.
@@ -49,7 +49,7 @@ export function useWindowChromeInset() {
     measure();
     watch();
 
-    // Switching PDF / Dashboard mounts the other toolbar. The size observer is
+    // Switching PDF / Library mounts the other toolbar. The size observer is
     // still watching the row that just left, so the new row has to be picked up
     // or a taller toolbar would stay partly under the veil.
     const appBody = document.querySelector(".app-body");

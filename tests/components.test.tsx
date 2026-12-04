@@ -13,6 +13,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { Provider } from "react-redux";
 import { combineReducers, configureStore } from "@reduxjs/toolkit";
 import { PdfToolbar } from "../src/components/toolbar/PdfToolbar";
+import { TitleBar, type AppTab } from "../src/components/TitleBar";
 import { ViewerCommandsProvider, type ViewerCommands } from "../src/components/app/viewerCommands";
 import appSlice from "../src/store/slices/appSlice";
 import viewerReducer, {
@@ -65,9 +66,7 @@ const commands: ViewerCommands = {
   chooseLayout: () => { },
   zoomBy: () => { },
   fitWidth: () => { },
-  toggleHighlightPen: () => { },
   toggleNotesPanel: () => { },
-  openSearch: () => { },
 };
 
 /** The toolbar, as the app mounts it: reading its state from the store. */
@@ -81,6 +80,53 @@ function renderToolbar(store = testStore()): string {
   );
 }
 
+/** The title strip, as the app mounts it: the store is what Open PDF reads. */
+function renderTitleBar(tab: AppTab = "pdf", store = testStore()): string {
+  return renderToStaticMarkup(
+    <Provider store={store}>
+      <TitleBar title="a.pdf" tab={tab} onTabChange={() => { }} />
+    </Provider>,
+  );
+}
+
+describe("TitleBar", () => {
+  test("the strip is the window's drag surface, and carries the name and the view switch", () => {
+    const html = renderTitleBar();
+    expect(html).toContain('class="titlebar"');
+    expect(html).toContain('data-tauri-drag-region="deep"');
+    expect(html).toContain('aria-label="View"');
+    expect(html).toContain("a.pdf");
+  });
+
+  test("Open PDF stands in the strip, ahead of the name and the view switch", () => {
+    // It is the window's door, in the gutter the traffic lights leave — not a
+    // control on the page's row. The order is what puts it there.
+    const html = renderTitleBar();
+    expect(html).toContain(">Open PDF<");
+    expect(html.indexOf(">Open PDF<")).toBeLessThan(html.indexOf("titlebar-center"));
+    expect(html.indexOf(">Open PDF<")).toBeLessThan(html.indexOf("titlebar-tabs"));
+  });
+
+  test("it raises the documents overlay, and the strip has no second library button", () => {
+    const html = renderTitleBar();
+    // One control, and it toggles the library rather than a second "Documents"
+    // pill beside the pages rail: ⌘B is the rail's, and the overlay is this
+    // button's.
+    expect(html).toContain('aria-pressed="false"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain(">Documents<");
+  });
+
+  test("the Library tab keeps the button's slot and not the button", () => {
+    // The stylesheet hides the control there (`.titlebar.is-library`), because the
+    // overlay it raises is drawn in the PDF view. It stays in the markup so the
+    // slot keeps its width and the centred title does not slide.
+    const html = renderTitleBar("library");
+    expect(html).toContain("titlebar is-library");
+    expect(html).toContain(">Open PDF<");
+  });
+});
+
 describe("PdfToolbar", () => {
   test("the row is the window's second drag surface", () => {
     const html = renderToolbar();
@@ -91,25 +137,35 @@ describe("PdfToolbar", () => {
   test("each cluster is a cluster, in the order the row lays them out", () => {
     const html = renderToolbar();
     const clusters = html.split('<div class="toolbar-cluster').length - 1;
-    // Open, page readout, scroll history, markup, zoom/find: five clusters.
-    expect(clusters).toBe(5);
-    expect(html.indexOf("Open PDF")).toBeLessThan(html.indexOf("No document open"));
-    expect(html.indexOf("No document open")).toBeLessThan(html.indexOf("Highlight"));
-    expect(html.indexOf("Highlight")).toBeLessThan(html.indexOf("Zoom out"));
+    // Page readout, scroll history, markup settings, zoom: four clusters. Open PDF
+    // is not one of them — it stands in the title strip above (`TitleBar`).
+    expect(clusters).toBe(4);
+    expect(html).not.toContain(">Open PDF<");
+    expect(html.indexOf("No document open")).toBeLessThan(html.indexOf("Blur"));
+    expect(html.indexOf("Blur")).toBeLessThan(html.indexOf("Zoom out"));
+  });
+
+  test("the tools the keyboard and the context menus arm have no buttons here", () => {
+    // ⌘F opens the find box; H and A arm the pen and the annotation tool, and the
+    // page's right-click menus offer both. The row is what the reader *looks* at
+    // — page, zoom, blur — so a button for any of them was a second way to do what
+    // a chord already did.
+    const html = renderToolbar();
+    expect(html).not.toContain(">Highlight<");
+    expect(html).not.toContain(">Annotate<");
+    expect(html).not.toContain(">Find<");
   });
 
   test("with no document, the controls that need one are disabled", () => {
     const html = renderToolbar();
     expect(html).toContain("No document open");
-    expect(html).toContain("Documents");
-    expect(html).toContain('aria-pressed="false"');
     // The zoom steppers, Fit and the notes toggle all need a page to act on.
     expect(html).toContain('disabled="" aria-label="Zoom out"');
     expect(html).toContain('disabled="" aria-label="Zoom in"');
     expect(html).toContain('<button class="ghost" disabled="">Fit</button>');
     expect(html).toContain('class="ghost notes-toggle" aria-pressed="false" disabled=""');
-    // Find is not tied to a document: it opens the box, which then finds nothing.
-    expect(html).toContain('<button class="ghost">Find</button>');
+    // The blur is a setting for the veil over a page, so it waits for one too.
+    expect(html).toContain('disabled="" aria-label="Blur"');
   });
 });
 
@@ -121,7 +177,6 @@ describe("PdfToolbar with a document", () => {
     store.dispatch(viewerInitialized(initialViewerState({ pageLayout: "single", railOpen: true, stripHeight: 160, stripBlur: 5 })));
     const html = renderToolbar(store);
     expect(html).toContain("/ 42");
-    expect(html).toContain("Documents");
     expect(html).toContain("42");
     expect(html).not.toContain("No document open");
     // With a document, the controls that need one are live.

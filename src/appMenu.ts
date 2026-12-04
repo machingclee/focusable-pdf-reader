@@ -4,6 +4,7 @@ import { PLATFORM } from "./platform";
 export type AppMenuHandlers = {
   onOpen: () => void;
   onNewWindow: () => void;
+  onCloseWindow: () => void;
   onUndo: () => void;
   onRedo: () => void;
   onFind: () => void;
@@ -72,7 +73,21 @@ export async function installAppMenu(handlers: AppMenuHandlers): Promise<void> {
       }),
       documentItem,
       await PredefinedMenuItem.new({ item: "Separator" }),
-      await PredefinedMenuItem.new({ item: "CloseWindow" }),
+      /* ⇧⌘W, not ⌘W. ⌘W is the *document's* in this app — it closes the PDF tab
+         on screen (`closeCommand.ts`) — and it only reaches the viewer because no
+         menu item claims it: the system answers a menu item's key equivalent
+         before the webview is asked for the key, which is exactly what the
+         predefined `CloseWindow` here used to do (it took every ⌘W and closed the
+         window). A predefined item cannot be given another accelerator from the
+         webview, so the window's chord is built here instead, with the shortcut
+         macOS gives a tabbed document app: Safari closes the window with ⇧⌘W for
+         the same reason. */
+      await MenuItem.new({
+        id: "close-window",
+        text: "Close Window",
+        accelerator: "Shift+CmdOrCtrl+W",
+        action: () => handlers.onCloseWindow(),
+      }),
     ],
   });
 

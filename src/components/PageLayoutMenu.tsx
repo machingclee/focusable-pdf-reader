@@ -1,8 +1,10 @@
 /**
  * Single Page / Two Pages, as two icon buttons on the toolbar.
  *
- * The chosen layout is the highlighted icon. Choosing one does not change the
- * zoom — both pages of a pair already share it.
+ * The chosen layout is the filled icon — a fill and no outline, because the two
+ * are one control with two positions rather than two switches that are each on or
+ * off (`App.css`). Choosing one does not change the zoom — both pages of a pair
+ * already share it.
  */
 import type { PageLayout } from "../pageLayout";
 

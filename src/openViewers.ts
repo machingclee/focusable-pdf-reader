@@ -4,7 +4,7 @@
  * A click on a passage — a note preview, a nested `[note:id]`, a pin's reference —
  * is answered by *where its document is*. The window the reader clicked in answers
  * when it is the one reading that PDF *and* the host says it may (a list read beside
- * the page); a host browsing the library instead — the Dashboard tab — never answers
+ * the page); a host browsing the library instead — the Library tab — never answers
  * its own click, so its passage always lands in a window of its own. Otherwise the
  * question this module answers is: which subwindow, if any, has that document?
  * But the app can have several windows at once — viewer subwindows, PDFs opened in a

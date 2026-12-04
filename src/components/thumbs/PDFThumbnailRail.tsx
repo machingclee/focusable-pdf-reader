@@ -2,7 +2,9 @@
  * The pages rail: every page of the open document down the left side, with the
  * page the reader is on marked, plus the backend's status line at its foot.
  *
- * Closed, the column is gone. ⌘B brings it back with the documents column.
+ * Closed, the column is gone. ⌘B brings it back — the rail alone: the documents
+ * overlay is raised from Open PDF in the title strip, which charges this chord
+ * nothing.
  *
  * The backend status closes this column instead of sitting in a bar of its own:
  * the rail already runs the window's full height, and a row across the bottom
