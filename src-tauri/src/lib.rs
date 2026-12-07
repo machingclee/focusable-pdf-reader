@@ -15,6 +15,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
 mod dock_menu;
+mod open_files;
 mod win32;
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
@@ -404,6 +405,16 @@ async fn write_and_open_html(app: AppHandle, html: String) -> Result<String, Str
     Ok(path_string)
 }
 
+/// Drain file paths handed to this window by the OS (such as a PDF dragged
+/// onto the Dock icon or opened via Finder's "Open With").
+#[tauri::command]
+fn take_opened_files(
+    window: tauri::WebviewWindow,
+    state: State<'_, open_files::OpenFilesState>,
+) -> Vec<String> {
+    state.take_for(window.label())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -412,6 +423,7 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
         .manage(BackendState::default())
+        .manage(open_files::OpenFilesState::default())
         .invoke_handler(tauri::generate_handler![
             open_in_vscode,
             write_and_open_html,
@@ -420,7 +432,8 @@ pub fn run() {
             save_pasted_image,
             read_clipboard_image,
             read_clipboard_text,
-            write_clipboard_image
+            write_clipboard_image,
+            take_opened_files
         ])
         // Closing a window closes the notes column it popped out, and closing
         // the original window also closes the note-reference viewers it opened.
@@ -437,6 +450,12 @@ pub fn run() {
             // third: tao can put the caption bit back while maximizing or
             // restoring, and that would return the line after a successful
             // startup. `apply` returns immediately when neither is needed.
+            if matches!(event, tauri::WindowEvent::Focused(true)) {
+                window
+                    .app_handle()
+                    .state::<open_files::OpenFilesState>()
+                    .note_focused(window.label());
+            }
             if matches!(
                 event,
                 tauri::WindowEvent::Focused(true) | tauri::WindowEvent::Resized(_)
@@ -448,6 +467,8 @@ pub fn run() {
                 return;
             }
             let app = window.app_handle();
+            app.state::<open_files::OpenFilesState>()
+                .note_destroyed(window.label());
             // Collected first: closing while holding the map's borrow is not
             // allowed, and closing one window can change it.
             let open: Vec<String> = app.webview_windows().keys().cloned().collect();
@@ -506,6 +527,11 @@ pub fn run() {
         .expect("error while building tauri application");
 
     app.run(|app_handle, event| {
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Opened { urls } = &event {
+            open_files::handle_opened_urls(app_handle, urls);
+        }
+
         // The event loop is up and the initial windows are fully created here,
         // after the style pass that can overwrite `strip_caption`'s work. Apply
         // once more before the first ordinary focus event.

@@ -31,6 +31,7 @@ export function seedViewerStore(store: Store): void {
       railOpen: !isWindowOfItsOwn,
       stripHeight: prefs.stripBase,
       stripBlur: prefs.stripBlur,
+      pdfDarkMode: prefs.pdfDarkMode,
     }),
   );
 }

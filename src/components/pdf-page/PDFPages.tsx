@@ -40,7 +40,12 @@ import { pageLookahead, RENDER_AHEAD_PAGES, retainPages, withinLookahead } from 
 import { noteScroll, setReadingPage } from "../../renderScheduler";
 import { perf } from "../../perfFlags";
 import { useAppSelector } from "../../store/hooks";
-import { selectCurrentPage, selectPageLayout, selectZoom } from "../../store/slices/viewerSlice";
+import {
+  selectCurrentPage,
+  selectPageLayout,
+  selectPdfDarkMode,
+  selectZoom,
+} from "../../store/slices/viewerSlice";
 import { selectActiveHit, selectSearchHits } from "../../store/slices/searchSlice";
 
 /**
@@ -148,6 +153,7 @@ export function PDFPages({
 }: PagesColumnProps) {
   const zoom = useAppSelector(selectZoom);
   const layout = useAppSelector(selectPageLayout);
+  const pdfDarkMode = useAppSelector(selectPdfDarkMode);
   const currentPage = useAppSelector(selectCurrentPage);
   const renderZoom = useDebouncedValue(zoom, RENDER_ZOOM_DEBOUNCE_MS, RENDER_ZOOM_MAX_WAIT_MS);
   const activeHit = useAppSelector(selectActiveHit);
@@ -223,7 +229,13 @@ export function PDFPages({
     <div className="scroller" ref={scrollerRef}>
       {pdf ? (
         <div
-          className={layout === "two" ? "pages is-spread" : "pages"}
+          className={[
+            "pages",
+            layout === "two" && "is-spread",
+            pdfDarkMode && "is-dark",
+          ]
+            .filter(Boolean)
+            .join(" ")}
           /* The column a zoom offsets when the scroller has nowhere to move it
              (`zoomPan`); the viewer writes `--pan-x` / `--pan-y` here. */
           data-pages=""

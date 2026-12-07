@@ -20,6 +20,7 @@ import viewerReducer, {
   initialViewerState,
   viewerInitialized,
   pageShown,
+  pdfDarkModeToggled,
 } from "../src/store/slices/viewerSlice";
 import documentReducer, {
   documentOpened,
@@ -166,6 +167,20 @@ describe("PdfToolbar", () => {
     expect(html).toContain('class="ghost notes-toggle" aria-pressed="false" disabled=""');
     // The blur is a setting for the veil over a page, so it waits for one too.
     expect(html).toContain('disabled="" aria-label="Blur"');
+  });
+
+  test("the zoom steppers and readout share a tight stepper group, and dark mode sits to the right of Fit", () => {
+    const store = testStore();
+    const offHtml = renderToolbar(store);
+    expect(offHtml).toContain('class="zoom-stepper"');
+    expect(offHtml.indexOf('aria-label="Zoom out"')).toBeLessThan(offHtml.indexOf('class="zoom-readout"'));
+    expect(offHtml.indexOf('class="zoom-readout"')).toBeLessThan(offHtml.indexOf('aria-label="Zoom in"'));
+    expect(offHtml.indexOf(">Fit<")).toBeLessThan(offHtml.indexOf('aria-label="Dark mode"'));
+    expect(offHtml).toContain('class="icon zoom-step pdf-dark-toggle" aria-pressed="false" aria-label="Dark mode"');
+
+    store.dispatch(pdfDarkModeToggled());
+    const onHtml = renderToolbar(store);
+    expect(onHtml).toContain('class="icon zoom-step pdf-dark-toggle active" aria-pressed="true" aria-label="Dark mode"');
   });
 });
 

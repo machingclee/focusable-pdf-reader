@@ -187,33 +187,35 @@ mod macos {
             return Ok(());
         }
         let _release = ReleaseOpening;
-        let result = (|| {
-            let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-            let millis = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_millis())
-                .unwrap_or(0);
-            let label = format!("app-{millis:x}-{seq}");
-            let open = app
-                .webview_windows()
-                .keys()
-                .filter(|label| label.starts_with("app-"))
-                .count();
-            let frame = frame_on_primary(app, open + 1);
-            WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
-                .title("PDF Focus Viewer")
-                .inner_size(frame.width, frame.height)
-                .min_inner_size(720.0, 480.0)
-                .position(frame.x, frame.y)
-                .title_bar_style(TitleBarStyle::Overlay)
-                .hidden_title(true)
-                .allow_link_preview(false)
-                .focused(true)
-                .build()
-                .map(|_| ())
-                .map_err(|error| error.to_string())
-        })();
-        result
+        create_app_window(app).map(|_| ())
+    }
+
+    /// Create and focus a fresh full app window (`app-*`), returning its label.
+    pub fn create_app_window(app: &AppHandle) -> Result<String, String> {
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let millis = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_millis())
+            .unwrap_or(0);
+        let label = format!("app-{millis:x}-{seq}");
+        let open = app
+            .webview_windows()
+            .keys()
+            .filter(|label| label.starts_with("app-"))
+            .count();
+        let frame = frame_on_primary(app, open + 1);
+        WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
+            .title("PDF Focus Viewer")
+            .inner_size(frame.width, frame.height)
+            .min_inner_size(720.0, 480.0)
+            .position(frame.x, frame.y)
+            .title_bar_style(TitleBarStyle::Overlay)
+            .hidden_title(true)
+            .allow_link_preview(false)
+            .focused(true)
+            .build()
+            .map(|_| label)
+            .map_err(|error| error.to_string())
     }
 
     struct ReleaseOpening;
@@ -241,7 +243,7 @@ mod macos {
 }
 
 #[cfg(target_os = "macos")]
-pub use macos::install;
+pub use macos::{create_app_window, install};
 
 #[cfg(test)]
 mod tests {

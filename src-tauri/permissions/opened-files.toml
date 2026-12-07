@@ -1,0 +1,10 @@
+# Files handed to the app by the OS — dragged onto the Dock icon, or opened via
+# Finder's "Open With". Rust queues them per target window so files delivered
+# during a cold launch are not lost before the webview mounts, and each full app
+# window drains its own queue through `take_opened_files`. Without this entry a
+# packaged build rejects the command with "Command take_opened_files not allowed
+# by ACL".
+[[permission]]
+identifier = "allow-take-opened-files"
+description = "Enables draining file paths handed to the app by the OS (such as a PDF dragged onto the Dock icon)."
+commands.allow = ["take_opened_files"]

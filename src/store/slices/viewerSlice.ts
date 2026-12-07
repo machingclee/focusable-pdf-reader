@@ -58,6 +58,8 @@ export type ViewerState = {
   highlightBrush: number;
   /** The annotation tool is armed: a click on a page places a pin. */
   annotationMode: boolean;
+  /** Render the PDF pages in dark mode. */
+  pdfDarkMode: boolean;
 };
 
 export const MIN_RAIL = 132;
@@ -87,6 +89,7 @@ export type ViewerInitialState = {
   railOpen: boolean;
   stripHeight: number;
   stripBlur: number;
+  pdfDarkMode?: boolean;
 };
 
 export function initialViewerState({
@@ -95,6 +98,7 @@ export function initialViewerState({
   railOpen,
   stripHeight,
   stripBlur,
+  pdfDarkMode = false,
 }: ViewerInitialState): ViewerState {
   return {
     view,
@@ -111,6 +115,7 @@ export function initialViewerState({
     highlightMode: false,
     highlightBrush: DEFAULT_BRUSH_PT,
     annotationMode: false,
+    pdfDarkMode,
   };
 }
 
@@ -130,6 +135,7 @@ const viewerSlice = createSlice({
       state.railOpen = next.railOpen;
       state.stripHeight = next.stripHeight;
       state.stripBlur = next.stripBlur;
+      state.pdfDarkMode = next.pdfDarkMode;
     },
     viewShown(state, action: PayloadAction<AppTab>) {
       state.view = action.payload;
@@ -219,6 +225,12 @@ const viewerSlice = createSlice({
       state.annotationMode = action.payload;
       if (action.payload) state.highlightMode = false;
     },
+    pdfDarkModeToggled(state) {
+      state.pdfDarkMode = !state.pdfDarkMode;
+    },
+    pdfDarkModeChanged(state, action: PayloadAction<boolean>) {
+      state.pdfDarkMode = action.payload;
+    },
     /** A document is open: the view starts at its first page, with no band. */
     documentOpened(state) {
       state.currentPage = 1;
@@ -250,6 +262,8 @@ export const {
   highlightBrushChanged,
   annotationToolToggled,
   annotationToolArmed,
+  pdfDarkModeToggled,
+  pdfDarkModeChanged,
   documentOpened: viewerDocumentOpened,
 } = viewerSlice.actions;
 
@@ -271,4 +285,5 @@ export const selectFocusMode = (state: WithViewer) => state.viewer.focusMode;
 export const selectHighlightMode = (state: WithViewer) => state.viewer.highlightMode;
 export const selectHighlightBrush = (state: WithViewer) => state.viewer.highlightBrush;
 export const selectAnnotationMode = (state: WithViewer) => state.viewer.annotationMode;
+export const selectPdfDarkMode = (state: WithViewer) => state.viewer.pdfDarkMode;
 export const selectView = (state: WithViewer) => state.viewer.view;

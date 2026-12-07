@@ -25,6 +25,7 @@ import {
   railWidthChanged,
   selectCurrentPage,
   selectPageLayout,
+  selectPdfDarkMode,
   selectRailOpen,
   selectRailWidth,
 } from "../../store/slices/viewerSlice";
@@ -47,6 +48,7 @@ export function PDFThumbnailRail({ pages, sourceName }: ThumbnailRailProps) {
   const width = useAppSelector(selectRailWidth);
   const currentPage = useAppSelector(selectCurrentPage);
   const layout = useAppSelector(selectPageLayout);
+  const pdfDarkMode = useAppSelector(selectPdfDarkMode);
   const { goToPage } = useViewerCommands();
   const paneRef = useRef<HTMLElement>(null);
   const thumbWidth = Math.max(72, width - RAIL_CHROME);
@@ -82,7 +84,7 @@ export function PDFThumbnailRail({ pages, sourceName }: ThumbnailRailProps) {
   if (!open) return null;
 
   return (
-    <aside className="thumbs-pane" ref={paneRef} style={{ width }}>
+    <aside className={pdfDarkMode ? "thumbs-pane is-dark" : "thumbs-pane"} ref={paneRef} style={{ width }}>
       <nav className="thumbs" aria-label="Page thumbnails">
         {pages.map((page) => (
           <ThumbnailView

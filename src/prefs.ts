@@ -17,6 +17,8 @@ export type Prefs = {
   stripBlur: number;
   /** Single Page stacks pages. Two Pages lays each pair side by side at the same zoom. */
   pageLayout: PageLayout;
+  /** Render the PDF pages in dark mode (inverted luminance with hues preserved). */
+  pdfDarkMode: boolean;
   recents: RecentDoc[];
 };
 
@@ -24,6 +26,7 @@ const FALLBACK: Prefs = {
   stripBase: 160,
   stripBlur: 5,
   pageLayout: "single",
+  pdfDarkMode: false,
   recents: [],
 };
 
@@ -57,6 +60,8 @@ export function loadPrefs(): Prefs {
         ? Math.min(25, Math.max(0, stripBlur))
         : FALLBACK.stripBlur,
       pageLayout: isPageLayout(parsed.pageLayout) ? parsed.pageLayout : FALLBACK.pageLayout,
+      pdfDarkMode:
+        typeof parsed.pdfDarkMode === "boolean" ? parsed.pdfDarkMode : FALLBACK.pdfDarkMode,
       recents: recents.slice(0, MAX_RECENTS),
     };
   } catch {
@@ -83,6 +88,7 @@ export function savePrefs(prefs: Prefs): void {
       stripBase: prefs.stripBase,
       stripBlur: prefs.stripBlur,
       pageLayout: prefs.pageLayout,
+      pdfDarkMode: prefs.pdfDarkMode,
       recents: prefs.recents.slice(0, MAX_RECENTS),
     }));
   } catch {

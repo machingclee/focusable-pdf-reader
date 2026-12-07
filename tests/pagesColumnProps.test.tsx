@@ -28,7 +28,7 @@ import { combineReducers, configureStore } from "@reduxjs/toolkit";
 import appReducer from "../src/store/slices/appSlice";
 import viewerReducer from "../src/store/slices/viewerSlice";
 import searchReducer from "../src/store/slices/searchSlice";
-import { pageShown } from "../src/store/slices/viewerSlice";
+import { pageShown, pdfDarkModeToggled } from "../src/store/slices/viewerSlice";
 
 /** What the column handed the page component, one entry per page, per render. */
 let recorded: Array<Record<string, unknown>> = [];
@@ -229,5 +229,23 @@ describe("PDFPages props", () => {
     // Past the retaining window, and now costing the document nothing.
     expect(at(renders, 30).retain).toBe(true);
     expect(at(renders, 31).retain).toBe(false);
+  });
+
+  test("toggling dark mode marks the pages column with is-dark", () => {
+    const lightHtml = renderToStaticMarkup(
+      <Provider store={store}>
+        <PDFPages {...({ ...(COLUMN as object), pdf: PDF } as object)} />
+      </Provider>,
+    );
+    expect(lightHtml).toContain('class="pages"');
+    expect(lightHtml).not.toContain("is-dark");
+
+    store.dispatch(pdfDarkModeToggled());
+    const darkHtml = renderToStaticMarkup(
+      <Provider store={store}>
+        <PDFPages {...({ ...(COLUMN as object), pdf: PDF } as object)} />
+      </Provider>,
+    );
+    expect(darkHtml).toContain('class="pages is-dark"');
   });
 });

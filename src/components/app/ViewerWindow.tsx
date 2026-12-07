@@ -35,6 +35,7 @@ import { TitleBar, type AppTab } from "../../components/TitleBar";
 import { NO_ANNOTATIONS } from "../../components/pdf-page/PdfPageView";
 import { useWindowChromeInset } from "../../useWindowChromeInset";
 import { usePdfDropTarget } from "../../usePdfDropTarget";
+import { useOpenedFiles } from "../../useOpenedFiles";
 import { useViewerShortcuts } from "../../useViewerShortcuts";
 import { usePlaceRestore } from "../../components/pdf-page/usePlaceRestore";
 import { useScrollAnchor, type ZoomAnchor } from "../../components/pdf-page/useScrollAnchor";
@@ -371,6 +372,7 @@ export function ViewerWindow() {
   const recentsRef = useRef(initialPrefs.recents);
   const currentPageRef = useRef(1);
   const pageLayoutRef = useRef<PageLayout>(initialPrefs.pageLayout);
+  const pdfDarkModeRef = useRef(initialPrefs.pdfDarkMode);
   /**
    * Where the page the reader is on sat, measured before a layout change.
    * The next paint puts that page back, so switching Single / Two Pages does
@@ -599,6 +601,7 @@ export function ViewerWindow() {
   const documentsOpen = viewer.documentsOpen;
   const documentsWidth = viewer.documentsWidth;
   const pageLayout = viewer.pageLayout;
+  const pdfDarkMode = viewer.pdfDarkMode;
   const currentPage = viewer.currentPage;
   const stripHeight = viewer.stripHeight;
   /**
@@ -1648,6 +1651,7 @@ export function ViewerWindow() {
 
   zoomRef.current = zoom;
   pageLayoutRef.current = pageLayout;
+  pdfDarkModeRef.current = pdfDarkMode;
   stripHeightRef.current = stripHeight;
   stripBlurRef.current = stripBlur;
   recentsRef.current = recents;
@@ -1668,12 +1672,13 @@ export function ViewerWindow() {
       stripBase: stripHeightRef.current,
       stripBlur: stripBlurRef.current,
       pageLayout: pageLayoutRef.current,
+      pdfDarkMode: pdfDarkModeRef.current,
       recents: rememberPage(recentsRef.current, open.name, open.path, currentPageRef.current),
     };
   }, []);
 
   useViewerPrefs({
-    prefs: { stripBase: stripHeight, stripBlur, pageLayout, recents },
+    prefs: { stripBase: stripHeight, stripBlur, pageLayout, pdfDarkMode, recents },
     latest: latestPrefs,
     isWindowOfItsOwn: isReferenceViewer,
   });
@@ -4143,6 +4148,20 @@ export function ViewerWindow() {
     onVeil: (active) => dispatch(dropVeilChanged(active)),
     openPaths: (paths) => openViaLibrary(paths),
     openFiles,
+    onRejected: () => setSavedToast("Drop a PDF to open it."),
+  });
+
+  /**
+   * A PDF handed to the app by the OS — dragged onto the Dock icon or opened
+   * via Finder's "Open With". Only full app windows accept these; reference and
+   * single-document viewers stay on the document they were opened for.
+   */
+  useOpenedFiles({
+    enabled: !isViewerWindow,
+    openPaths: (paths) => {
+      switchView("pdf");
+      return openViaLibrary(paths);
+    },
     onRejected: () => setSavedToast("Drop a PDF to open it."),
   });
 

@@ -34,6 +34,17 @@
   "bundle": {
     "active": true,
     "externalBin": ["binaries/pdf-backend"],
+    "fileAssociations": [
+      {
+        "ext": ["pdf"],
+        "name": "PDF Document",
+        "description": "PDF Document",
+        "mimeType": "application/pdf",
+        "contentTypes": ["com.adobe.pdf"],
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
+    ],
     "resources": {
       "../backend/node_modules/@machingclee/express-cqrs/dist/event-storming/public/": "event-storming/"
     },

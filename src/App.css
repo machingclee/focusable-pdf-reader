@@ -591,6 +591,20 @@ button.zoom-step {
   height: 26px;
 }
 
+/* The minus button, percentage readout and plus button sit together with no
+   cluster gap so they read as one zoom control rather than three separate
+   toolbar items. */
+.zoom-stepper {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 0;
+}
+
+.zoom-stepper .zoom-step {
+  width: 24px;
+}
+
 button.active {
   border-color: rgba(255, 255, 255, 0.32);
   background: rgba(255, 255, 255, 0.24);
@@ -635,16 +649,23 @@ button:disabled {
 }
 
 /* Fixed widths, not min-widths: the readout text changes as you drag a slider
-   ("62 pt" -> "640 pt") and a row that is already at its limit must not
-   reflow every time a digit appears. */
+   ("62 pt" -> "640 pt") or step zoom ("40%" -> "600%") and a row that is
+   already at its limit must not reflow every time a digit appears. */
 .zoom-readout,
 .strip-readout {
   flex: 0 0 auto;
-  width: 46px;
   text-align: center;
   font-variant-numeric: tabular-nums;
   font-size: 1em;
   color: var(--muted);
+}
+
+.zoom-readout {
+  width: 38px;
+}
+
+.strip-readout {
+  width: 46px;
 }
 
 .strip-control {
@@ -1256,6 +1277,104 @@ canvas[data-painting] {
 
 .page-highlight[hidden] {
   display: none;
+}
+
+/* PDF dark mode: invert the page canvas while rotating hues back 180deg so
+   diagrams, syntax colours and images keep their natural hues, and stop short
+   of full inversion so paper sits at a soft charcoal (#1a1a1a) instead of
+   harsh true black. Applied to the canvas rather than the page shell so
+   annotations, inline editors and badges keep their own colours and contrast. */
+.pages.is-dark {
+  --annotation-ink: #78a9ff;
+  --annotation-ink-muted: rgba(120, 169, 255, 0.78);
+}
+
+.pages.is-dark .page-shell {
+  background: #1a1a1a;
+}
+
+.pages.is-dark.is-spread .page-spread > .page-shell + .page-shell {
+  box-shadow:
+    -1px 0 0 rgba(255, 255, 255, 0.08),
+    -8px 0 40px rgba(0, 0, 0, 0.25),
+    16px 18px 28px rgba(0, 0, 0, 0.32);
+}
+
+.pages.is-dark .page-shell canvas {
+  filter: invert(0.9) hue-rotate(180deg);
+}
+
+/* Multiply vanishes on dark paper; screen lifts the dark paper into a warm
+   amber highlight while leaving light text crisp, and keeping all strokes in
+   one group preserves uniform colour across crossings. */
+.pages.is-dark .page-highlights.is-blending {
+  mix-blend-mode: screen;
+}
+
+.pages.is-dark .page-highlight {
+  background: #5c4c00;
+}
+
+.pages.is-dark .textLayer ::selection {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.pages.is-dark .annotationLayer .linkAnnotation > a:hover {
+  background: rgba(120, 169, 255, 0.22);
+}
+
+.pages.is-dark .page-index {
+  background: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.pages.is-dark .page-annotation-pin::after {
+  box-shadow: 0 0 0 1.5px rgba(26, 26, 26, 0.85);
+}
+
+.pages.is-dark .page-annotation:hover .page-annotation-content {
+  background: rgba(120, 169, 255, 0.16);
+  box-shadow: 0 0 0 calc(3 * var(--zoom) * 1px) rgba(120, 169, 255, 0.16);
+}
+
+.pages.is-dark .page-annotation.is-moving .page-annotation-content {
+  background: rgba(120, 169, 255, 0.22);
+  box-shadow: 0 0 0 calc(3 * var(--zoom) * 1px) rgba(120, 169, 255, 0.22);
+}
+
+.pages.is-dark .page-annotation-editor {
+  background: #1a1a1a;
+  box-shadow: 0 0 0 calc(2 * var(--zoom) * 1px) rgba(120, 169, 255, 0.32);
+}
+
+.pages.is-dark .page-annotation-content .notes-card-markdown a {
+  text-decoration-color: rgba(120, 169, 255, 0.45);
+}
+
+.pages.is-dark .page-annotation-content .notes-card-markdown code {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.pages.is-dark .page-annotation-content .notes-card-markdown pre {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.pages.is-dark .page-annotation-content .notes-card-markdown blockquote {
+  border-left-color: rgba(120, 169, 255, 0.4);
+}
+
+.pages.is-dark .page-annotation-content .notes-card-markdown :is(th, td) {
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+/* Keep the thumbnail rail in step with the open PDF's dark mode so the left
+   column does not glare beside darkened pages. */
+.thumbs-pane.is-dark .thumb-shell {
+  background: #1a1a1a;
+}
+
+.thumbs-pane.is-dark .thumb-shell canvas {
+  filter: invert(0.9) hue-rotate(180deg);
 }
 
 /* A saved stroke owns no control of its own. Removing one is a right-click on

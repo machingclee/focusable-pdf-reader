@@ -26,6 +26,7 @@ export type ViewerPrefsState = {
   stripBase: number;
   stripBlur: number;
   pageLayout: PageLayout;
+  pdfDarkMode: boolean;
   recents: RecentDoc[];
 };
 
@@ -39,16 +40,17 @@ export type ViewerPrefsOptions = {
 };
 
 export function useViewerPrefs({ prefs, latest, isWindowOfItsOwn }: ViewerPrefsOptions): void {
-  const { stripBase, stripBlur, pageLayout, recents } = prefs;
+  const { stripBase, stripBlur, pageLayout, pdfDarkMode, recents } = prefs;
 
   useEffect(() => {
     savePrefs({
       stripBase,
       stripBlur,
       pageLayout: pageLayoutToSave(pageLayout, isWindowOfItsOwn),
+      pdfDarkMode,
       recents,
     });
-  }, [isWindowOfItsOwn, pageLayout, recents, stripBase, stripBlur]);
+  }, [isWindowOfItsOwn, pageLayout, pdfDarkMode, recents, stripBase, stripBlur]);
 
   useEffect(() => {
     const persistOnTheWayOut = () => {
@@ -58,6 +60,7 @@ export function useViewerPrefs({ prefs, latest, isWindowOfItsOwn }: ViewerPrefsO
         stripBase: state.stripBase,
         stripBlur: state.stripBlur,
         pageLayout: pageLayoutToSave(state.pageLayout, isWindowOfItsOwn),
+        pdfDarkMode: state.pdfDarkMode,
         recents: state.recents,
       });
     };
