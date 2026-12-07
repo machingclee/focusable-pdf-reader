@@ -327,7 +327,13 @@ textarea {
    only Windows is restated, so a platform that is neither (the plain web build)
    keeps the layout it had. Because the strip is a symmetric `1fr auto 1fr` grid,
    the title centres in the full window on Windows without a manual spacer. */
-html[data-os="windows"] .titlebar-left {
+/* Full screen on macOS hides the traffic lights until the pointer reveals the
+   menu bar, so the 88px gutter becomes dead space to the left of Open PDF.
+   `data-fullscreen="true"` is toggled on <html> by `windowFullscreen.ts`,
+   dropping the left inset to the same 8px edge margin used by Windows and the
+   toolbar below. */
+html[data-os="windows"] .titlebar-left,
+html[data-fullscreen="true"] .titlebar-left {
   padding-left: 8px;
 }
 
@@ -5684,7 +5690,8 @@ body.is-resizing-note * {
   padding-left: 78px;
 }
 
-html[data-os="windows"] .notes-window-titlebar .titlebar-left {
+html[data-os="windows"] .notes-window-titlebar .titlebar-left,
+html[data-fullscreen="true"] .notes-window-titlebar .titlebar-left {
   padding-left: 8px;
 }
 

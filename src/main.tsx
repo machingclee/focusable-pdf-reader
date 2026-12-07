@@ -9,6 +9,7 @@ import { seedViewerStore } from "./bootstrapViewer";
 import { startDevProbe } from "./devProbe";
 import { PLATFORM } from "./platform";
 import { isNotesWindow } from "./windowBridge";
+import { startWindowFullscreenSync } from "./windowFullscreen";
 // Utilities only, and no preflight — see the file. Imported here rather than from
 // `App.css` so both roots (viewer and the popped-out notes window) get it once.
 import "./tailwind.css";
@@ -29,6 +30,11 @@ const Root = isNotesWindow() ? DetachedNotesApp : App;
 // is on the document. Set before the first render, so the window never paints
 // the macOS gutter and then closes it up.
 document.documentElement.dataset.os = PLATFORM;
+
+// On macOS, full screen hides the traffic lights from the title strip, so the
+// stylesheet drops the left gutter whenever `data-fullscreen="true"` is set.
+const stopFullscreenSync = startWindowFullscreenSync();
+import.meta.hot?.dispose(stopFullscreenSync);
 
 // The store starts at this window's saved preferences and its own request, before
 // the first render: nothing downstream has to distinguish "not yet loaded" from
