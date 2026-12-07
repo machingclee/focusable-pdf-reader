@@ -1180,23 +1180,6 @@ canvas[data-painting] {
   background: rgba(26, 86, 196, 0.14);
 }
 
-/* The canvas paints the words in the PDF's own ink, almost always black, so a
-   link looked like the rest of the sentence. The inner span repeats those
-   words. `lighten` keeps the lighter channel: blue wins over the black ink,
-   and the paper — lighter than the blue — stays paper. The line stays on the
-   outer span, which does not blend, so the paper cannot wash it out. A line
-   on the link rectangle itself sits too low: that rectangle is taller than
-   the words. */
-.textLayer span.pdf-link-text {
-  border-bottom: 1.5px solid #1a56c4;
-  cursor: pointer;
-}
-
-.textLayer span.pdf-link-ink {
-  color: #1a56c4;
-  mix-blend-mode: lighten;
-}
-
 .textLayer.selecting ~ .annotationLayer section {
   pointer-events: none;
 }
