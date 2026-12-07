@@ -224,7 +224,15 @@ export function MarkdownCodeEditor({
       renderWhitespace: "none",
       overviewRulerLanes: 0,
       hideCursorInOverviewRuler: true,
-      scrollbar: { vertical: "auto", horizontal: "hidden" },
+      scrollbar: {
+        vertical: "auto",
+        horizontal: "hidden",
+        // Half of Monaco's default 14px vertical / 12px horizontal sizes.
+        verticalScrollbarSize: 7,
+        verticalSliderSize: 7,
+        horizontalScrollbarSize: 6,
+        horizontalSliderSize: 6,
+      },
       // Kept in step with `.md-preview`'s top padding in markdown.css: the
       // editor and preview should begin their text at the same height.
       padding: { top: padding, bottom: padding },

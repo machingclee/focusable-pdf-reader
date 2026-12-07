@@ -120,6 +120,65 @@ body,
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Slim scrollbars across the whole app — half the native ~14-15px track — so
+   scrolling rails, cards and the page viewer do not lose a thick strip to chrome.
+   Avoid `scrollbar-width: thin` on elements, because modern WebKit and Chromium
+   ignore `::-webkit-scrollbar` whenever `scrollbar-width` is non-auto. */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background-color: rgba(255, 255, 255, 0.24);
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(255, 255, 255, 0.38);
+}
+
+::-webkit-scrollbar-thumb:active {
+  background-color: rgba(255, 255, 255, 0.52);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Light paper-green note cards need dark scrollbar thumbs so code blocks and
+   display math remain legible when they scroll horizontally. */
+.notes-card ::-webkit-scrollbar-thumb {
+  background-color: rgba(0, 0, 0, 0.2);
+}
+
+.notes-card ::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(0, 0, 0, 0.32);
+}
+
+.notes-card ::-webkit-scrollbar-thumb:active {
+  background-color: rgba(0, 0, 0, 0.45);
+}
+
+/* Inline annotation editor on white paper: mirror the annotation ink sliders. */
+.page-annotation-editor ::-webkit-scrollbar-thumb {
+  background-color: rgba(47, 111, 237, 0.28);
+}
+
+.page-annotation-editor ::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(47, 111, 237, 0.42);
+}
+
+.page-annotation-editor ::-webkit-scrollbar-thumb:active {
+  background-color: rgba(47, 111, 237, 0.56);
+}
+
 button,
 input,
 select {
@@ -180,26 +239,57 @@ textarea {
    chrome, and a line there only drew attention to a seam the reader has no
    reason to see. The strip says it is grabbable with its hover instead. */
 .titlebar {
-  display: flex;
+  display: grid;
+  /* Two equal flexible side tracks centre the title in the full window width
+     regardless of asymmetric left/right controls (traffic lights + Open PDF vs
+     view switch + Windows buttons), while `minmax(max-content, 1fr)` keeps each
+     side clear of its controls and `minmax(0, auto)` lets a long title truncate
+     with ellipsis instead of overlapping either side. */
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
   flex: 0 0 auto;
   align-items: center;
   gap: 8px;
   height: 34px;
-  /* 88px of left padding is the traffic-light gutter (see above); the right
-     edge only needs room for the view switch. */
-  padding: 0 8px 0 88px;
+  /* No horizontal padding on the strip itself: the traffic-light gutter and the
+     right edge inset live inside `.titlebar-left` and `.titlebar-right`, so the
+     two `1fr` tracks measure from the window's actual edges. */
+  padding: 0;
   background: var(--bg-elev);
   transition: background-color 140ms ease;
+}
+
+.titlebar-left,
+.titlebar-right {
+  display: flex;
+  align-items: center;
+  height: 100%;
+}
+
+.titlebar-left {
+  justify-content: flex-start;
+  /* 88px of left padding is the traffic-light gutter (see above). */
+  padding-left: 88px;
+}
+
+.titlebar-right {
+  justify-content: flex-end;
+  gap: 8px;
+  padding-right: 8px;
 }
 
 /* Open PDF, standing in the gutter to the right of the traffic lights.
    It is a step smaller than the toolbar's pills: its neighbours up here are the
    12px title and the 11px view switch, and the toolbar's 13px pill read as a row
    that had drifted up into the chrome. */
-.titlebar > .toolbar-cluster button {
+.titlebar-left > .toolbar-cluster {
+  flex: 0 0 auto;
+}
+
+.titlebar-left > .toolbar-cluster button {
   margin: 0;
   padding: 2px 9px;
   font-size: 12px;
+  white-space: nowrap;
 }
 
 /* Pressed, the door is a fill and no outline — the row's treatment
@@ -207,8 +297,8 @@ textarea {
    neighbours to make a ring close, and the fill already says the library is up.
    Its resting fill stays: the strip is the window's furniture, and this is the one
    control on it that opens something. */
-.titlebar > .toolbar-cluster button.active,
-.titlebar > .toolbar-cluster button.active:hover {
+.titlebar-left > .toolbar-cluster button.active,
+.titlebar-left > .toolbar-cluster button.active:hover {
   border-color: transparent;
   background: rgba(255, 255, 255, 0.24);
 }
@@ -219,7 +309,7 @@ textarea {
    keeps the centred title from sliding every time the tab changes — and it also
    takes the button out of the tab order and out of the pointer's way, so a press
    on the empty slot falls through to the strip and drags the window. */
-.titlebar.is-library > .toolbar-cluster {
+.titlebar.is-library .titlebar-left > .toolbar-cluster {
   visibility: hidden;
 }
 
@@ -233,37 +323,16 @@ textarea {
    is gone. `data-os` is written onto <html> by `main.tsx`: the stylesheet cannot
    see the platform any other way, and the two paddings differ by 80px.
 
-   The macOS values stay in the `.titlebar` rule above; only Windows is restated,
-   so a platform that is neither (the plain web build) keeps the layout it had. */
-html[data-os="windows"] .titlebar {
-  padding: 0 0 0 8px;
-}
-
-/* The strip's centre pane is only centred in the space *left over* by the
-   furniture on its right, not in the window. On Windows the 8px gutter while the
-   switch and the three 44px window buttons take ~239px left the title about
-   120px left of centre.
-
-   This spacer mirrors that right-hand furniture on the left, so the flexed
-   centre pane is centred in the whole bar. It is scoped away from
-   `.notes-window-titlebar`: a notes window can be as narrow as 280px and has
-   only the window buttons, so a full balance there would squeeze the title to
-   nothing. The 720px floor does the same for the reference viewers, which can
-   be 480px wide; below it the title keeps the old leftover-space centring.
-   240px is the tabs' ~99px + their 8px gap + the controls' 132px. Keep it
-   roughly in step with `.titlebar-tabs` and `.window-control` if those grow. */
-@media (min-width: 720px) {
-  html[data-os="windows"] .titlebar:has(.window-controls):not(.notes-window-titlebar)::before {
-    content: "";
-    flex: 0 0 240px;
-  }
-}
-
-/* This window leaves a narrower gutter than the main one — its title is the
-   document's name, not the app's — and there are no buttons in that gutter here
-   either. */
-html[data-os="windows"] .notes-window-titlebar {
+   The macOS values stay in the `.titlebar-left` / `.titlebar-right` rules above;
+   only Windows is restated, so a platform that is neither (the plain web build)
+   keeps the layout it had. Because the strip is a symmetric `1fr auto 1fr` grid,
+   the title centres in the full window on Windows without a manual spacer. */
+html[data-os="windows"] .titlebar-left {
   padding-left: 8px;
+}
+
+html[data-os="windows"] .titlebar-right:has(.window-controls) {
+  padding-right: 0;
 }
 
 .window-controls {
@@ -321,10 +390,10 @@ html[data-os="windows"] .notes-window-titlebar {
    a control, so this wrapper is only what centres the name. */
 .titlebar-center {
   display: flex;
-  flex: 1 1 auto;
   align-items: center;
   justify-content: center;
   min-width: 0;
+  max-width: 100%;
   height: 100%;
 }
 
@@ -898,11 +967,13 @@ button:disabled {
 
 .thumb {
   display: flex;
+  flex: 0 0 auto;
   flex-direction: column;
   align-items: center;
   gap: 6px;
   width: 100%;
-  padding: 6px;
+  margin: 0;
+  padding: 8px;
   border: 0;
   border-radius: 12px;
   background: transparent;
@@ -916,7 +987,10 @@ button:disabled {
 }
 
 .thumb-shell {
+  position: relative;
   display: block;
+  width: 100%;
+  max-width: 100%;
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -926,6 +1000,8 @@ button:disabled {
 }
 
 .thumb-shell canvas {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
@@ -1345,6 +1421,25 @@ canvas[data-painting] {
 .pages.is-dark .page-annotation-editor {
   background: #1a1a1a;
   box-shadow: 0 0 0 calc(2 * var(--zoom) * 1px) rgba(120, 169, 255, 0.32);
+}
+
+.pages.is-dark .page-annotation-content .notes-card-markdown {
+  /* `.notes-card-markdown` defines `--note-ref-*` for light paper using
+     dark-alpha washes and hairlines, which vanish on `#1a1a1a` dark paper.
+     Switch to light-alpha washes here so nested `[note:<id>]` chips/cards and
+     `[annotation:<id>]` references keep their surface and border in PDF dark
+     mode while still inheriting `--annotation-ink-muted` for muted text. */
+  --note-ref-surface: rgba(255, 255, 255, 0.08);
+  --note-ref-surface-hover: rgba(255, 255, 255, 0.14);
+  --note-ref-shadow: 0 1px 4px rgba(0, 0, 0, 0.36);
+  --note-ref-line: rgba(255, 255, 255, 0.18);
+  --note-ref-warning: #ff9a9a;
+}
+
+.pages.is-dark .page-annotation-content :is(.ann-ref, .ann-ref-chip, .ann-ref-line) {
+  --ann-ref-accent: #8fb3ff;
+  --ann-ref-accent-soft: rgba(143, 179, 255, 0.14);
+  --ann-ref-accent-line: rgba(143, 179, 255, 0.46);
 }
 
 .pages.is-dark .page-annotation-content .notes-card-markdown a {
@@ -2626,7 +2721,14 @@ canvas[data-painting] {
    close control is what ends one and starts the next. A long list scrolls
    sideways rather than wrapping, so the page under it does not jump when
    another document is opened. */
+.pdf-tabs-host {
+  position: relative;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
 .pdf-tabs {
+  position: relative;
   display: flex;
   flex: 0 0 auto;
   align-items: stretch;
@@ -2638,6 +2740,10 @@ canvas[data-painting] {
   overflow-x: auto;
   border-bottom: 1px solid var(--line);
   background: transparent;
+}
+
+.pdf-tabs.is-dock-target {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
 .pdf-tab {
@@ -2698,6 +2804,37 @@ canvas[data-painting] {
   border-radius: 6px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
   cursor: grabbing;
+}
+
+.pdf-tab.pdf-tab-overlay.is-detaching {
+  outline: 1.5px solid var(--accent);
+  outline-offset: -1.5px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+}
+
+.pdf-tab-detach-icon {
+  flex: 0 0 auto;
+  margin-right: 6px;
+  color: var(--accent);
+}
+
+/* Reserves the collapsed subwindow's flex slot in the sortable row while the
+   floating tab pill glides with the cursor above it — matching @dnd-kit's
+   hidden-source + DragOverlay visual. */
+.pdf-tab.pdf-tab-dock-slot {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pdf-tab.pdf-tab-overlay.is-dock-collapsed {
+  position: absolute;
+  top: 0;
+  height: 30px;
+  z-index: 6;
+  outline: 1.5px solid color-mix(in srgb, var(--accent) 75%, transparent);
+  outline-offset: -1.5px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.38);
+  pointer-events: none;
 }
 
 .pdf-tab-face {
@@ -3701,6 +3838,15 @@ body.is-dragging-folder * {
   min-width: 0;
 }
 
+/* Wraps the thumbnail and its note-count badge so the badge can sit on the
+   corner without being clipped by `.notes-doc-thumb`'s `overflow: hidden` or
+   dimmed while the sheet is still pending. */
+.notes-doc-thumb-wrap {
+  position: relative;
+  display: block;
+  flex: 0 0 auto;
+}
+
 /* The document's first page, at the left of its name.
    A fixed width: a thumbnail is a mark in a list, not a picture to read, and the
    hover preview is what shows the page properly. It is sized against the row's
@@ -3721,6 +3867,34 @@ body.is-dragging-folder * {
   /* Paper on a dark rail, lifted just enough to read as a sheet lying on it. */
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.38);
   transition: opacity 160ms ease;
+}
+
+/* Note count pinned to the preview icon's top-right corner, wearing the warm
+   note-badge tone (`--remark` / `--remark-ink`). Anchored on the right so
+   multi-digit counts grow across the sheet instead of pushing into the title. */
+.notes-doc-thumb-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--remark-ink) 38%, transparent);
+  border-radius: 999px;
+  background: var(--remark);
+  color: var(--remark-ink);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    0 1px 3px rgba(0, 0, 0, 0.45);
 }
 
 /* Still being read: a ghost of the sheet, so the row settles instead of flashing
@@ -3923,7 +4097,6 @@ body.is-dragging-folder * {
   /* A wheel over the document scrolls the document; the rail behind the floating
      card must not move (it would close the preview). */
   overscroll-behavior: contain;
-  scrollbar-width: thin;
   /* Square, and clipped by the card's own radius: a rounded bottom would notch
      the sheet against the bar under it. */
   border-radius: 0;
@@ -4011,7 +4184,6 @@ body.is-dragging-folder * {
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
 }
 
 /* A page in that column: paper, like the sheet beside it, and quiet until it is
@@ -5508,8 +5680,12 @@ body.is-resizing-note * {
 
 /* The traffic-light gutter .titlebar already leaves, narrowed here because this
    window's title is the document's name rather than the app's. */
-.notes-window-titlebar {
+.notes-window-titlebar .titlebar-left {
   padding-left: 78px;
+}
+
+html[data-os="windows"] .notes-window-titlebar .titlebar-left {
+  padding-left: 8px;
 }
 
 .doc-notes.is-detached {
@@ -6049,8 +6225,10 @@ body.is-resizing-note * {
 }
 
 /* In the document column the chip is read, not clicked as a filter: it takes the
-   row's own step up in size (the tag bar keeps the shared 10.5px). */
+   row's own step up in size (the tag bar keeps the shared 10.5px) and a slightly
+   brighter fill so it reads cleanly against both resting and selected rows. */
 .notes-doc-tags .tag-chip {
+  background: rgba(255, 255, 255, 0.17);
   font-size: 12px;
 }
 

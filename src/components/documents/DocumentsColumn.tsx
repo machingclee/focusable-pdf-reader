@@ -948,7 +948,10 @@ export const DocumentsColumn = forwardRef<HTMLElement, DocumentsColumnProps>(fun
                       title={pathTitle}
                       onContextMenu={(event) => openDocumentMenu(event, document)}
                     >
-                      <DocumentThumbnail filePath={document.file_path} />
+                      <DocumentThumbnail
+                        filePath={document.file_path}
+                        noteCount={document._count?.notes ?? 0}
+                      />
                       <div className="notes-doc-label">
                         <DocumentRename
                           name={document.name}
@@ -974,7 +977,11 @@ export const DocumentsColumn = forwardRef<HTMLElement, DocumentsColumnProps>(fun
                       onOpenDocument(document);
                     }}
                   >
-                    <DocumentThumbnail filePath={document.file_path} {...previewFor(document)} />
+                    <DocumentThumbnail
+                      filePath={document.file_path}
+                      noteCount={document._count?.notes ?? 0}
+                      {...previewFor(document)}
+                    />
                     <DocumentLabel document={document} />
                   </button>
                 );

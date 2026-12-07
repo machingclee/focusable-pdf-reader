@@ -254,7 +254,7 @@ export type ResolveDocumentInput = {
   update_name?: boolean;
   /**
    * This resolve is a window opened beside the current one. The backend then
-   * leaves `last_opened_pdf_document_id` as it was.
+   * leaves `opened_pdfs` in `app_state` as it was.
    */
   in_new_window?: boolean;
 };
@@ -316,6 +316,19 @@ export type UpdateStripInput = {
   highlights?: string;
 };
 
+/** One opened PDF tab entry in `app_state_opened_pdf`, ordered left to right. */
+export type AppStateOpenedPdf = {
+  id: number;
+  pdf_document_id: number;
+  ordering: number;
+  is_active: boolean;
+  pdf_document: {
+    id: number;
+    name: string;
+    file_path: string;
+  };
+};
+
 /** The one settings row, as `GET /app-state` answers it. A null column is unset. */
 export type AppState = {
   id: number;
@@ -323,14 +336,16 @@ export type AppState = {
   event_log_panel_width: number | null;
   /** Width of the Documents rail in the Library tab, in CSS px. */
   notes_documents_width: number | null;
-  last_opened_pdf_document_id: number | null;
+  /** Opened PDF tabs from left to right (`ordering`: 0..n-1). */
+  opened_pdfs: AppStateOpenedPdf[];
   updated_at: number;
 };
 
-/** `PATCH /app-state` writes only the columns it names. */
+/** `PATCH /app-state` writes only the fields it names. */
 export type UpdateAppStateInput = {
   notes_panel_width?: number;
   event_log_panel_width?: number;
   notes_documents_width?: number;
-  last_opened_pdf_document_id?: number | null;
+  opened_pdf_document_ids?: number[];
+  active_opened_pdf_document_id?: number | null;
 };

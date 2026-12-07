@@ -32,9 +32,10 @@ import {
 import { endDragOnBlur } from "../../windowDrag";
 import { useViewerCommands } from "../app/viewerCommands";
 
-/** Rail chrome around a thumbnail: 12px pane padding each side plus the 6px
- * padding the .thumb highlight needs, leaving a little slack. */
-const RAIL_CHROME = 40;
+/** Rail chrome around a thumbnail: 12px pane padding each side, 8px `.thumb`
+ * inner padding each side, plus the 1px border — used as the bitmap render
+ * width target while CSS sizes `.thumb-shell` to `.thumb`'s content box. */
+const RAIL_CHROME = 42;
 
 export type ThumbnailRailProps = {
   pages: LoadedPage[];

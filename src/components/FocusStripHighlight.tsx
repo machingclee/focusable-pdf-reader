@@ -27,6 +27,11 @@ import {
   type StripHighlight,
 } from "../stripHighlight";
 import { showPageHighlightDraft } from "../pageHighlightDraft";
+import {
+  resolveHighlightY,
+  setActiveHighlightStrokeY,
+  subscribeHighlightYLock,
+} from "../highlightYLock";
 import type { Note } from "../types/dto";
 
 const STUB_PX = 10;
@@ -97,10 +102,21 @@ export function FocusStripHighlight({
     };
   };
 
-  /** The stub follows the pointer in the same event. It stays off the page's blend group, so a move does not repaint the PDF, and it is translucent while a stroke is being drawn so the line stays readable. */
-  const placeStub = (clientX: number, clientY: number) => {
+  const syncActiveStrokeY = () => {
+    const anchor = anchorRef.current;
+    const geom = geomRef.current;
+    if (!anchor || !geom) {
+      setActiveHighlightStrokeY(null);
+      return;
+    }
+    setActiveHighlightStrokeY(geom.top + (anchor.y + currentBrush() / 2) * geom.cssPerPoint);
+  };
+
+  /** The stub follows the pointer in the same event. It stays off the page's blend group, so a move does not repaint the PDF, and it is translucent while a stroke is being drawn so the line stays readable. Holding Shift locks its vertical position so disconnected highlights stay aligned. */
+  const placeStub = (clientX: number, clientY: number, shiftKey?: boolean) => {
     const node = stubRef.current;
     lastPointRef.current = { clientX, clientY };
+    const effectiveY = resolveHighlightY(clientY, shiftKey);
     const geom = geomRef.current ?? measure();
     if (!node || !geom) return;
     const anchor = anchorRef.current;
@@ -112,7 +128,7 @@ export function FocusStripHighlight({
     // The pointer is the block's vertical middle, not its top edge, so a thicker
     // brush grows both ways instead of hanging below the pointer. The press is
     // the middle of the stroke for the same reason (`strokeTop`).
-    let y = clientY - height / 2;
+    let y = effectiveY - height / 2;
     let width = STUB_PX;
     if (anchor) {
       const ax = geom.left + anchor.x * geom.cssPerPoint;
@@ -148,6 +164,7 @@ export function FocusStripHighlight({
   escapeRef.current = () => {
     if (anchorRef.current) {
       anchorRef.current = null;
+      setActiveHighlightStrokeY(null);
       hideStub();
       hideDraft();
       return;
@@ -158,6 +175,7 @@ export function FocusStripHighlight({
   useEffect(() => {
     if (!active) {
       anchorRef.current = null;
+      setActiveHighlightStrokeY(null);
       geomRef.current = null;
       hideStub();
       hideDraft();
@@ -179,6 +197,7 @@ export function FocusStripHighlight({
         geomRef.current = null;
         const last = lastPointRef.current;
         if (last) placeStub(last.clientX, last.clientY);
+        if (anchorRef.current) syncActiveStrokeY();
       });
       observer.observe(page);
     }
@@ -211,9 +230,24 @@ export function FocusStripHighlight({
   useEffect(() => {
     if (!active) return;
     return subscribeBrush(() => {
+      if (anchorRef.current) syncActiveStrokeY();
       const last = lastPointRef.current;
       if (last) placeStub(last.clientX, last.clientY);
     });
+    // The stub is written from this subscription, never from a render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
+
+  useEffect(() => {
+    if (!active) return;
+    const stop = subscribeHighlightYLock(() => {
+      const last = lastPointRef.current;
+      if (last) placeStub(last.clientX, last.clientY);
+    });
+    return () => {
+      if (anchorRef.current) setActiveHighlightStrokeY(null);
+      stop();
+    };
     // The stub is written from this subscription, never from a render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
@@ -237,23 +271,26 @@ export function FocusStripHighlight({
   const onCatchDown = (event: PointerEvent<HTMLSpanElement>) => {
     if (event.button !== 0) return;
     measure();
-    const point = pointAt(event.clientX, event.clientY);
+    const effectiveY = resolveHighlightY(event.clientY, event.shiftKey);
+    const point = pointAt(event.clientX, effectiveY);
     if (!point) return;
     event.preventDefault();
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
     const size = currentBrush();
     anchorRef.current = { x: point.x, y: strokeTop(point.y, size) };
-    placeStub(event.clientX, event.clientY);
+    syncActiveStrokeY();
+    placeStub(event.clientX, event.clientY, event.shiftKey);
   };
 
   const onCatchMove = (event: PointerEvent<HTMLSpanElement>) => {
-    placeStub(event.clientX, event.clientY);
+    placeStub(event.clientX, event.clientY, event.shiftKey);
   };
 
   const onCatchUp = (event: PointerEvent<HTMLSpanElement>) => {
     const start = anchorRef.current;
     anchorRef.current = null;
+    setActiveHighlightStrokeY(null);
     hideStub();
     if (!start) return;
     const end = pointAt(event.clientX, event.clientY);

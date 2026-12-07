@@ -129,7 +129,7 @@ export function DocumentNotesPanel({
     name: documentName,
     page_count: pageCount,
     // Only a new window says so. The main window's resolve is the one that
-    // becomes last_opened_pdf_document_id, and its cache key stays as it was.
+    // becomes recorded in app_state_opened_pdf, and its cache key stays as it was.
     ...(inNewWindow ? { in_new_window: true } : {}),
   });
 

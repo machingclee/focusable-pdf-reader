@@ -34,13 +34,26 @@ export type AppStateRow = app_state;
  */
 export type StripResponse = note & { highlights: string; annotations: string };
 
-/** The settings row the API returns. Columns, not the Prisma relation. */
+/** One opened PDF tab entry, ordered left to right. */
+export type AppStateOpenedPdf = {
+  id: number;
+  pdf_document_id: number;
+  ordering: number;
+  is_active: boolean;
+  pdf_document: {
+    id: number;
+    name: string;
+    file_path: string;
+  };
+};
+
+/** The settings row the API returns, plus its ordered open PDF tabs. */
 export type AppState = {
   id: number;
   notes_panel_width: number | null;
   event_log_panel_width: number | null;
   notes_documents_width: number | null;
-  last_opened_pdf_document_id: number | null;
+  opened_pdfs: AppStateOpenedPdf[];
   updated_at: number;
 };
 

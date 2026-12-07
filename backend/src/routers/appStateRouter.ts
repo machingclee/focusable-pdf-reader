@@ -4,16 +4,15 @@ import { GetAppStateQuery } from "../bounded-contexts/pdf-note-management/query/
 import { AppStateSchema, UpdateAppStateBodySchema, ErrorResponse } from "../common/schemas.ts";
 
 /**
- * `/app-state` — the one settings row.
+ * `/app-state` — the one settings row, plus the ordered list of opened PDFs.
  *
  * Each column is one remembered value (`notes_panel_width`, the width of the
- * Notes-of-this-PDF column). A patch writes the columns it names and leaves
- * the others. `last_opened_pdf_document_id` is written when a document is
- * resolved, by `PdfPolicy`, except when that resolve opened it in a new window.
+ * Notes-of-this-PDF column), and `app_state_opened_pdf` records every open tab
+ * left-to-right by `ordering`. A patch writes only the fields it names.
  */
 export const appStateRouter = createDocRouter("/app-state");
 
-/** The settings row. Columns that have never been written are null. */
+/** The settings row and its ordered opened PDFs. */
 appStateRouter.get(
   "/",
   {
@@ -26,7 +25,7 @@ appStateRouter.get(
   },
 );
 
-/** Patch one or more columns of the settings row. */
+/** Patch one or more fields of the settings row (including opened_pdf_document_ids). */
 appStateRouter.patch(
   "/",
   {
@@ -36,7 +35,7 @@ appStateRouter.patch(
     tags: ["app-state"],
     responses: {
       400: { description: "Invalid body", schema: ErrorResponse },
-      404: { description: "No such document for last_opened_pdf_document_id", schema: ErrorResponse },
+      404: { description: "No such document in opened_pdf_document_ids", schema: ErrorResponse },
     },
   },
   async (req, res) => {

@@ -93,6 +93,7 @@ export const pdfDocumentApi = baseApi.injectEndpoints({
         { type: "NoteFolder", id: "LIST" },
         { type: "Note" },
         { type: "PdfDocumentFolder", id: "LIST" },
+        { type: "AppState", id: "MAP" },
       ],
       async onQueryStarted(id, { dispatch, queryFulfilled }) {
         const patch = dispatch(

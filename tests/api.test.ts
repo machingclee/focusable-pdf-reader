@@ -639,7 +639,7 @@ describe.skipIf(!backendAvailable)("api endpoints", () => {
     expect(missing.status).toBe(400);
   });
 
-  test("app state is one row and a patch changes only the sent column", async () => {
+  test("app state is one row and a patch changes only the sent fields", async () => {
     const before = await getAppState();
     expect(before.id).toBe(1);
     expect(before.notes_panel_width).toBeNull();
@@ -650,35 +650,107 @@ describe.skipIf(!backendAvailable)("api endpoints", () => {
     expect(updated.notes_panel_width).toBe(420);
     expect(updated.event_log_panel_width).toBeNull();
     expect(updated.notes_documents_width).toBeNull();
-    expect(updated.last_opened_pdf_document_id).toBe(before.last_opened_pdf_document_id);
+    expect(updated.opened_pdfs).toEqual(before.opened_pdfs);
 
     // The Library tab's split is remembered the same way, and a patch that names
-    // it leaves the docked columns alone.
+    // it leaves the docked columns and opened PDFs alone.
     await updateAppState({ notes_panel_width: 512, event_log_panel_width: 480, notes_documents_width: 340 });
     const after = await getAppState();
     expect(after.notes_panel_width).toBe(512);
     expect(after.event_log_panel_width).toBe(480);
     expect(after.notes_documents_width).toBe(340);
-    expect(after.last_opened_pdf_document_id).toBe(before.last_opened_pdf_document_id);
+    expect(after.opened_pdfs).toEqual(before.opened_pdfs);
   });
 
-  test("resolving a document remembers it as the last opened", async () => {
+  test("resolving a document appends it to opened_pdfs and preserves tab order on reorder", async () => {
     const width = (await getAppState()).notes_panel_width;
-    const document = await resolveDocument({
+    const first = await resolveDocument({
       file_path: "/tmp/api-test-last-opened.pdf",
       name: "last opened",
     });
     const state = await getAppState();
-    expect(state.last_opened_pdf_document_id).toBe(document.id);
+    expect(state.opened_pdfs.map((entry) => entry.pdf_document_id)).toContain(first.id);
     expect(state.notes_panel_width).toBe(width);
+
+    const second = await resolveDocument({
+      file_path: "/tmp/api-test-opened-second.pdf",
+      name: "second opened",
+    });
+    // Explicitly persist left-to-right order [second, first] with `first` active,
+    // then verify GET returns them in ascending `ordering` (0, 1) with `is_active`.
+    const reordered = await updateAppState({
+      opened_pdf_document_ids: [second.id, first.id],
+      active_opened_pdf_document_id: first.id,
+    });
+    expect(reordered.opened_pdfs.map((entry) => ({
+      pdf_document_id: entry.pdf_document_id,
+      ordering: entry.ordering,
+      is_active: entry.is_active,
+      name: entry.pdf_document.name,
+      file_path: entry.pdf_document.file_path,
+    }))).toEqual([
+      {
+        pdf_document_id: second.id,
+        ordering: 0,
+        is_active: false,
+        name: "second opened",
+        file_path: second.file_path,
+      },
+      {
+        pdf_document_id: first.id,
+        ordering: 1,
+        is_active: true,
+        name: "last opened",
+        file_path: first.file_path,
+      },
+    ]);
+
+    // Switching the active tab updates `is_active` without changing tab ordering.
+    const switched = await updateAppState({ active_opened_pdf_document_id: second.id });
+    expect(switched.opened_pdfs.map((entry) => [entry.pdf_document_id, entry.is_active])).toEqual([
+      [second.id, true],
+      [first.id, false],
+    ]);
+
+    // Reordering without specifying active keeps the previously active tab active.
+    const movedBack = await updateAppState({ opened_pdf_document_ids: [first.id, second.id] });
+    expect(movedBack.opened_pdfs.map((entry) => [entry.pdf_document_id, entry.ordering, entry.is_active])).toEqual([
+      [first.id, 0, false],
+      [second.id, 1, true],
+    ]);
+
+    // Re-resolving an already-open document marks it active without scrambling its tab position.
+    await resolveDocument({ file_path: first.file_path, name: "last opened" });
+    expect(
+      (await getAppState()).opened_pdfs.map((entry) => [entry.pdf_document_id, entry.is_active]),
+    ).toEqual([
+      [first.id, true],
+      [second.id, false],
+    ]);
+
+    // Unknown document id in opened_pdf_document_ids is rejected with 404.
+    const missing = await updateAppState({ opened_pdf_document_ids: [999_999] }).catch(
+      (error: unknown) => error,
+    );
+    expect((missing as { status?: unknown }).status).toBe(404);
+
+    // An active id that is not in opened_pdf_document_ids is rejected with 400.
+    const notOpened = await updateAppState({
+      opened_pdf_document_ids: [first.id],
+      active_opened_pdf_document_id: second.id,
+    }).catch((error: unknown) => error);
+    expect((notOpened as { status?: unknown }).status).toBe(400);
   });
 
-  test("resolving a document in a new window leaves the last opened document", async () => {
+  test("resolving a document in a new window leaves opened_pdfs unchanged", async () => {
     const remembered = await resolveDocument({
       file_path: "/tmp/api-test-last-opened-kept.pdf",
       name: "kept",
     });
-    expect((await getAppState()).last_opened_pdf_document_id).toBe(remembered.id);
+    await updateAppState({ opened_pdf_document_ids: [remembered.id] });
+    expect((await getAppState()).opened_pdfs.map((entry) => entry.pdf_document_id)).toEqual([
+      remembered.id,
+    ]);
 
     const beside = await resolveDocument({
       file_path: "/tmp/api-test-last-opened-beside.pdf",
@@ -686,11 +758,16 @@ describe.skipIf(!backendAvailable)("api endpoints", () => {
       in_new_window: true,
     });
     expect(beside.id).not.toBe(remembered.id);
-    expect((await getAppState()).last_opened_pdf_document_id).toBe(remembered.id);
+    expect((await getAppState()).opened_pdfs.map((entry) => entry.pdf_document_id)).toEqual([
+      remembered.id,
+    ]);
 
-    // Opening the same document again in this window still remembers it.
+    // Opening the same document again in this window appends it to opened_pdfs.
     await resolveDocument({ file_path: "/tmp/api-test-last-opened-beside.pdf", name: "beside" });
-    expect((await getAppState()).last_opened_pdf_document_id).toBe(beside.id);
+    expect((await getAppState()).opened_pdfs.map((entry) => entry.pdf_document_id)).toEqual([
+      remembered.id,
+      beside.id,
+    ]);
   });
 
   test("errors surface the backend message through the endpoint", async () => {
@@ -993,24 +1070,23 @@ describe.skipIf(!backendAvailable)("api endpoints", () => {
       });
       const beforeDelete = await listDocuments();
       expect(beforeDelete.length).toBeGreaterThan(2);
-      expect((await getAppState()).last_opened_pdf_document_id).toBe(other.id);
+      expect((await getAppState()).opened_pdfs.map((entry) => entry.pdf_document_id)).toContain(other.id);
 
-      // Several documents are still in the library, so deleting one clears the
-      // pointer when it was the last opened document and does not pick another.
+      // Deleting a document cascades its open-tab row out of app_state_opened_pdf.
       await deleteDocument(other.id);
-      expect((await getAppState()).last_opened_pdf_document_id).toBeNull();
+      expect((await getAppState()).opened_pdfs.map((entry) => entry.pdf_document_id)).not.toContain(other.id);
       expect((await listDocuments()).some((row) => row.id === survivor.id)).toBe(true);
 
       const extras = (await listDocuments()).filter((row) => row.id !== survivor.id);
       for (const row of extras) await deleteDocument(row.id);
 
       expect((await listDocuments()).map((row) => row.id)).toEqual([survivor.id]);
-      expect((await getAppState()).last_opened_pdf_document_id).toBe(survivor.id);
+      expect((await getAppState()).opened_pdfs.map((entry) => entry.pdf_document_id)).toEqual([survivor.id]);
 
       // The last document can still leave. Nothing remains to resolve.
       await deleteDocument(survivor.id);
       expect(await listDocuments()).toEqual([]);
-      expect((await getAppState()).last_opened_pdf_document_id).toBeNull();
+      expect((await getAppState()).opened_pdfs).toEqual([]);
     });
   });
 
@@ -1287,7 +1363,7 @@ describe.skipIf(!backendAvailable)("api endpoints", () => {
               event: "PdfDocumentResolvedEvent",
               rules: [
                 "AppState should be adjusted after we resolved the filepath and opened it",
-                "Opening a document in a new window does not change last_opened_pdf_document_id",
+                "Opening a document in a new window does not change opened_pdfs",
               ],
               sends: ["UpdateAppStateCommand"],
             },

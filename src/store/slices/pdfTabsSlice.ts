@@ -131,6 +131,52 @@ const pdfTabsSlice = createSlice({
       state.activeId = neighbor?.documentId ?? null;
     },
     /**
+     * Detach this tab into a window of its own.
+     *
+     * Like `tabClosed`, the neighbor on the right (or left when it was last)
+     * takes over when the detached tab was on screen, and its remembered scroll
+     * place stays in `places`. Unlike a close, the id is not pushed onto
+     * `closedIds` because the PDF is still open in its own window.
+     */
+    tabDetached(state, action: PayloadAction<number>) {
+      const id = action.payload;
+      const index = state.tabs.findIndex((tab) => tab.documentId === id);
+      if (index < 0) return;
+      state.tabs.splice(index, 1);
+      if (state.activeId !== id) return;
+      const neighbor = state.tabs[index] ?? state.tabs[index - 1] ?? null;
+      state.activeId = neighbor?.documentId ?? null;
+    },
+    /**
+     * Insert (or move) a tab at a chosen slot in the strip and show it.
+     *
+     * Used when a detached PDF window is dragged back onto the main window's
+     * tab bar: the PDF lands at the exact gap the cursor pointed at, and any
+     * existing tab for that document moves to that slot instead of duplicating.
+     */
+    tabInsertedAt(state, action: PayloadAction<{ tab: PdfTab; index: number }>) {
+      const { tab, index } = action.payload;
+      const rawIndex = Number.isFinite(index) ? Math.round(index) : state.tabs.length;
+      const clampedBefore = Math.max(0, Math.min(state.tabs.length, rawIndex));
+      const existingIndex = state.tabs.findIndex((entry) => entry.documentId === tab.documentId);
+      if (existingIndex >= 0) {
+        const existing = state.tabs[existingIndex]!;
+        movePlace(state, existing.path, tab.path);
+        const updated: PdfTab = {
+          documentId: tab.documentId,
+          path: tab.path,
+          name: tab.name,
+        };
+        state.tabs.splice(existingIndex, 1);
+        const target = existingIndex < clampedBefore ? clampedBefore - 1 : clampedBefore;
+        state.tabs.splice(Math.max(0, Math.min(state.tabs.length, target)), 0, updated);
+      } else {
+        state.tabs.splice(clampedBefore, 0, tab);
+      }
+      state.closedIds = state.closedIds.filter((id) => id !== tab.documentId);
+      state.activeId = tab.documentId;
+    },
+    /**
      * The document is gone from the library: drop its tab and any restore entry.
      *
      * It is not a close the reader can undo. The next tab, when this one was on
@@ -176,6 +222,8 @@ export const {
   tabActivated,
   tabsReordered,
   tabClosed,
+  tabDetached,
+  tabInsertedAt,
   tabForgotten,
   tabLabelsSynced,
   pdfPlaceRemembered,

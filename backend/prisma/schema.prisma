@@ -42,8 +42,8 @@ model pdf_document {
   annotations      annotation[]
   /// The tags on this document, through the assignment junction.
   assigned_tags    rel_pdf_document_assigned_pdf_tag[]
-  /// The singleton settings row, when this document is the last one resolved.
-  last_opened_from app_state[]
+  /// Open tab entries in `app_state_opened_pdf` pointing at this document.
+  opened_in_app_state app_state_opened_pdf[]
   /// Memberships that file this document in one or more document folders.
   folder_memberships rel_pdf_document_folder_pdf_document[]
 
@@ -157,21 +157,40 @@ model annotation {
 /// The one remembered UI row. Each column is one setting.
 ///
 /// `id` is always 1. A new setting is a new column, and a patch writes only the
-/// columns it names. `last_opened_pdf_document_id` is written by `PdfPolicy`
-/// when a document is resolved, not by the reader.
+/// columns it names. The ordered list of opened PDFs lives in
+/// `app_state_opened_pdf`, left to right by `ordering`.
 model app_state {
-  id                          Int           @id
+  id                    Int                    @id
   /// Width of the "Notes of this PDF" column, in CSS px.
-  notes_panel_width           Int?
+  notes_panel_width     Int?
   /// Width of the event-log column, in CSS px.
-  event_log_panel_width       Int?
+  event_log_panel_width Int?
   /// Width of the Documents rail in the Notes tab, in CSS px.
-  notes_documents_width       Int?
-  last_opened_pdf_document_id Int?
-  last_opened_pdf_document    pdf_document? @relation(fields: [last_opened_pdf_document_id], references: [id], onDelete: SetNull)
-  updated_at                  Float // unix epoch milliseconds, written by the API
+  notes_documents_width Int?
+  /// Opened PDF tabs in left-to-right order (`ordering`: 0..n-1).
+  opened_pdfs           app_state_opened_pdf[]
+  updated_at            Float // unix epoch milliseconds, written by the API
 
   @@index([id])
+}
+
+/// One PDF currently open as a tab in the main window.
+///
+/// `ordering` is its left-to-right position in the tab strip (0..n-1),
+/// rewritten whenever tabs are opened, closed, or reordered. Deleting a
+/// document from the library cascades its open-tab row away.
+model app_state_opened_pdf {
+  id              Int          @id @default(autoincrement())
+  app_state_id    Int          @default(1)
+  app_state       app_state    @relation(fields: [app_state_id], references: [id], onDelete: Cascade)
+  pdf_document_id Int          @unique
+  pdf_document    pdf_document @relation(fields: [pdf_document_id], references: [id], onDelete: Cascade)
+  /// Left-to-right position in the tab strip, 0 first.
+  ordering        Int
+  /// Whether this tab is the actively selected PDF on screen.
+  is_active       Boolean      @default(false)
+
+  @@index([app_state_id, ordering])
 }
 
 /// Command and event rows written after each top-level command commits or rolls back.

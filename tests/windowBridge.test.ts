@@ -2,7 +2,11 @@ import { describe, expect, test } from "bun:test";
 import {
   NotesEvent,
   ViewerEvent,
+  WindowDockEvent,
+  clientToScreenPoint,
+  closeWindowByLabel,
   emitToNotes,
+  focusCurrentWindow,
   getNotesWindow,
   isNotesWindow,
   isTauri,
@@ -16,9 +20,12 @@ import {
   parseNotesContext,
   parseShowAnnotationRequest,
   parseShowNoteRequest,
+  parseWindowDockPayload,
   publishViewerDocument,
+  setDockDragCollapsed,
   showAnnotationInViewerWindow,
   showNoteInViewerWindow,
+  startDockableWindowDrag,
   subscribe,
   referencePlacementFor,
   samePassageDocument,
@@ -360,5 +367,58 @@ describe("which windows a note may be shown in", () => {
         target: { kind: "annotation", annotation: { id: 3, page_number: 2, y: 100 } },
       }),
     ).toBe("failed");
+  });
+});
+
+describe("window dock bridge", () => {
+  test("parses valid window-dock payloads and rejects malformed ones", () => {
+    const valid = {
+      sourceLabel: "viewer-doc-7",
+      documentId: 7,
+      filePath: "/library/7.pdf",
+      documentName: "Paper 7",
+      clientX: 320,
+      clientY: 88,
+      moved: true,
+    };
+    expect(parseWindowDockPayload(valid)).toEqual(valid);
+    expect(parseWindowDockPayload({ ...valid, documentId: null })).toEqual({
+      ...valid,
+      documentId: null,
+    });
+    expect(parseWindowDockPayload({ ...valid, documentId: undefined })).toEqual({
+      ...valid,
+      documentId: null,
+    });
+
+    for (const invalid of [
+      null,
+      undefined,
+      {},
+      { ...valid, sourceLabel: "" },
+      { ...valid, filePath: "" },
+      { ...valid, documentId: 0 },
+      { ...valid, clientX: Number.NaN },
+      { ...valid, moved: "yes" },
+    ]) {
+      expect(parseWindowDockPayload(invalid)).toBeNull();
+    }
+  });
+
+  test("exposes window-dock event names and safely no-ops outside Tauri", async () => {
+    expect(WindowDockEvent.Move).toBe("window-dock:move");
+    expect(WindowDockEvent.Drop).toBe("window-dock:drop");
+    expect(WindowDockEvent.Cancel).toBe("window-dock:cancel");
+    await expect(
+      startDockableWindowDrag({
+        documentId: 7,
+        filePath: "/library/7.pdf",
+        documentName: "Paper 7",
+      }),
+    ).resolves.toBeUndefined();
+    await expect(setDockDragCollapsed("viewer-doc-7", true)).resolves.toBeUndefined();
+    await expect(closeWindowByLabel("viewer-doc-7")).resolves.toBeUndefined();
+    await expect(focusCurrentWindow()).resolves.toBeUndefined();
+    expect(await clientToScreenPoint({ x: 10, y: 20 })).toBeNull();
   });
 });

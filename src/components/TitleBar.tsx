@@ -88,28 +88,32 @@ export function TitleBar({
       className={`titlebar${tab === "pdf" ? "" : " is-library"}`}
       data-tauri-drag-region="deep"
     >
-      <OpenDocumentControls />
+      <div className="titlebar-left">
+        <OpenDocumentControls />
+      </div>
       <div className="titlebar-center">
         <span className="titlebar-title">{title}</span>
       </div>
-      <div className="titlebar-tabs" role="tablist" aria-label="View">
-        {TABS.map((entry) => {
-          const active = entry.id === tab;
-          return (
-            <button
-              key={entry.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              className={`titlebar-tab${active ? " is-active" : ""}`}
-              onClick={() => onTabChange(entry.id)}
-            >
-              {entry.label}
-            </button>
-          );
-        })}
+      <div className="titlebar-right">
+        <div className="titlebar-tabs" role="tablist" aria-label="View">
+          {TABS.map((entry) => {
+            const active = entry.id === tab;
+            return (
+              <button
+                key={entry.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`titlebar-tab${active ? " is-active" : ""}`}
+                onClick={() => onTabChange(entry.id)}
+              >
+                {entry.label}
+              </button>
+            );
+          })}
+        </div>
+        <WindowControls />
       </div>
-      <WindowControls />
     </div>
   );
 }

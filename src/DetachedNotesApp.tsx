@@ -77,10 +77,13 @@ function NotesWindow({ title, toast, children }: { title: string; toast: string 
   return (
     <div className="app notes-window">
       <div className="titlebar notes-window-titlebar" data-tauri-drag-region="deep">
+        <div className="titlebar-left" aria-hidden="true" />
         <div className="titlebar-center">
           <span className="titlebar-title">{title}</span>
         </div>
-        <WindowControls />
+        <div className="titlebar-right">
+          <WindowControls />
+        </div>
       </div>
 
       {children}

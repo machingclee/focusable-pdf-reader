@@ -73,6 +73,7 @@ import { AnnotationReferenceElement } from "./annotation/AnnotationReference";
 import { ANNOTATION_REFERENCE_TAG, rehypeAnnotationReferences } from "../annotationReference";
 import { ContextMenu } from "./ContextMenu";
 import { ImageResizeProvider, NoteImage } from "../markdown/NoteImage";
+import { NoteLink } from "../markdown/NoteLink";
 import { replaceImageWidth } from "../markdown/noteImages";
 import type { HastNode } from "../markdown/toc";
 import { StripThumbnail } from "./StripThumbnail";
@@ -110,14 +111,16 @@ export function NoteReferenceElement({ node }: { node?: unknown }) {
  * The extra renderers a note's markdown needs. Spread it into `components`.
  *
  * References become the nested card. A pasted picture's `images/` src is
- * resolved here too, so a card and a note inside a note show it. A host that
- * draws the picture itself (the popup preview, which can resize it) overrides
- * `img` after the spread.
+ * resolved here too, so a card and a note inside a note show it. External links
+ * are intercepted and handed to the OS browser so clicking one in any note
+ * view never navigates the webview away. A host that draws the picture itself
+ * (the popup preview, which can resize it) overrides `img` after the spread.
  */
 export const noteRefComponents = {
   [NOTE_REFERENCE_TAG]: NoteReferenceElement,
   [ANNOTATION_REFERENCE_TAG]: AnnotationReferenceElement,
   img: NoteImage,
+  a: NoteLink,
 } as unknown as Components;
 
 /**

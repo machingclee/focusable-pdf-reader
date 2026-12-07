@@ -43,14 +43,32 @@ export class PdfPolicy {
   ) { }
 
   @EventListener(PdfDocumentResolvedEvent, { sends: [UpdateAppStateCommand] })
-  @Invariant("Opening a document in a new window does not change last_opened_pdf_document_id")
+  @Invariant("Opening a document in a new window does not change opened_pdfs")
   @Invariant("AppState should be adjusted after we resolved the filepath and opened it")
   async onPdfDocumentResolved(event: PdfDocumentResolvedEvent): Promise<void> {
     // The guard is this return. A new window resolves the document so it can
-    // show it, and that resolve must leave the remembered document alone.
+    // show it, and that resolve must leave the remembered open tabs alone.
     if (event.inNewWindow) return;
+    const existing = await this.uow.db().app_state_opened_pdf.findMany({
+      where: { app_state_id: 1 },
+      orderBy: [{ ordering: "asc" }, { id: "asc" }],
+      select: { pdf_document_id: true, is_active: true },
+    });
+    const ids = existing.map((entry) => entry.pdf_document_id);
+    const match = existing.find((entry) => entry.pdf_document_id === event.documentId);
+    if (match) {
+      if (match.is_active) return;
+      // Keep the tab's left-to-right position and mark it as the active selection.
+      await this.commandBus.send(
+        new UpdateAppStateCommand({ active_opened_pdf_document_id: event.documentId }),
+      );
+      return;
+    }
     await this.commandBus.send(
-      new UpdateAppStateCommand({ last_opened_pdf_document_id: event.documentId }),
+      new UpdateAppStateCommand({
+        opened_pdf_document_ids: [...ids, event.documentId],
+        active_opened_pdf_document_id: event.documentId,
+      }),
     );
   }
 

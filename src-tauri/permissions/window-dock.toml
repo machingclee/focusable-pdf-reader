@@ -1,0 +1,7 @@
+# Native window dragging with live cursor tracking relative to the main window,
+# so a detached PDF viewer window dragged onto the main window's PDF tab bar
+# collapses into a sortable tab and docks back into the tab strip.
+[[permission]]
+identifier = "allow-window-dock"
+description = "Enables starting a dockable window drag and collapsing/restoring the dragged window over the main tab bar."
+commands.allow = ["start_dockable_window_drag", "set_dock_drag_collapsed"]

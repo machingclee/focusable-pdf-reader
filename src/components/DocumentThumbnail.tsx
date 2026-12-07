@@ -26,9 +26,12 @@ const FALLBACK_WIDTH_PX = 44;
 
 export function DocumentThumbnail({
   filePath,
+  noteCount = 0,
   onMouseEnter,
 }: {
   filePath: string;
+  /** Saved notes on this document; shown as a corner badge when positive. */
+  noteCount?: number;
   /**
    * Hovering the sheet is what asks for the larger preview. It lives here rather
    * than on the row so the name and the date stay a plain highlight: the icon is
@@ -95,9 +98,19 @@ export function DocumentThumbnail({
   }, [filePath]);
 
   return (
-    <span className={`notes-doc-thumb is-${status}`} aria-hidden onMouseEnter={onMouseEnter}>
-      <canvas ref={canvasRef} />
-      {status === "failed" && <FileText className="notes-doc-thumb-fallback" size={17} />}
+    <span className="notes-doc-thumb-wrap" onMouseEnter={onMouseEnter}>
+      <span className={`notes-doc-thumb is-${status}`} aria-hidden>
+        <canvas ref={canvasRef} />
+        {status === "failed" && <FileText className="notes-doc-thumb-fallback" size={17} />}
+      </span>
+      {noteCount > 0 && (
+        <span
+          className="notes-doc-thumb-badge"
+          aria-label={`${noteCount} ${noteCount === 1 ? "note" : "notes"}`}
+        >
+          {noteCount}
+        </span>
+      )}
     </span>
   );
 }

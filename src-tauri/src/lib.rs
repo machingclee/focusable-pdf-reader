@@ -17,6 +17,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 mod dock_menu;
 mod open_files;
 mod win32;
+mod window_dock;
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
@@ -424,6 +425,7 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .manage(BackendState::default())
         .manage(open_files::OpenFilesState::default())
+        .manage(window_dock::WindowDockState::default())
         .invoke_handler(tauri::generate_handler![
             open_in_vscode,
             write_and_open_html,
@@ -433,7 +435,9 @@ pub fn run() {
             read_clipboard_image,
             read_clipboard_text,
             write_clipboard_image,
-            take_opened_files
+            take_opened_files,
+            window_dock::start_dockable_window_drag,
+            window_dock::set_dock_drag_collapsed
         ])
         // Closing a window closes the notes column it popped out, and closing
         // the original window also closes the note-reference viewers it opened.
@@ -469,6 +473,7 @@ pub fn run() {
             let app = window.app_handle();
             app.state::<open_files::OpenFilesState>()
                 .note_destroyed(window.label());
+            window_dock::on_window_destroyed(app, window.label());
             // Collected first: closing while holding the map's borrow is not
             // allowed, and closing one window can change it.
             let open: Vec<String> = app.webview_windows().keys().cloned().collect();

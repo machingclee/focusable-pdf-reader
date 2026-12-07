@@ -78,9 +78,21 @@ export const MAX_DOCUMENTS_PANEL = 560;
  */
 export const DEFAULT_DOCUMENTS_PANEL = 440;
 export const MIN_STRIP = 10;
-export const MAX_STRIP = 640;
+/** Fallback ceiling when no PDF page height is known yet. */
+export const FALLBACK_MAX_STRIP = 640;
 export const DEFAULT_STRIP = 160;
 export const DEFAULT_BLUR = 5;
+
+/**
+ * Keep a strip height at or above `MIN_STRIP` without imposing an arbitrary
+ * fixed ceiling — the real upper bound is the PDF page's own height, which
+ * varies by document and is enforced by the viewer. Rounded to two decimals
+ * to match saved strip geometry and avoid floating-point noise.
+ */
+function normalizeStripHeight(height: number): number {
+  if (!Number.isFinite(height)) return DEFAULT_STRIP;
+  return Math.max(MIN_STRIP, Math.round(height * 100) / 100);
+}
 
 /** What the reader's saved preferences start the view at. */
 export type ViewerInitialState = {
@@ -109,7 +121,7 @@ export function initialViewerState({
     railWidth: DEFAULT_RAIL,
     documentsOpen: false,
     documentsWidth: DEFAULT_DOCUMENTS_PANEL,
-    stripHeight: clamp(stripHeight, MIN_STRIP, MAX_STRIP),
+    stripHeight: normalizeStripHeight(stripHeight),
     stripBlur: clamp(stripBlur, MIN_BLUR, MAX_BLUR),
     focusMode: false,
     highlightMode: false,
@@ -174,7 +186,7 @@ const viewerSlice = createSlice({
       );
     },
     stripHeightChanged(state, action: PayloadAction<number>) {
-      state.stripHeight = clamp(Math.round(action.payload), MIN_STRIP, MAX_STRIP);
+      state.stripHeight = normalizeStripHeight(action.payload);
     },
     stripBlurChanged(state, action: PayloadAction<number>) {
       state.stripBlur = clamp(Math.round(action.payload), MIN_BLUR, MAX_BLUR);
@@ -187,7 +199,7 @@ const viewerSlice = createSlice({
      * value, so a drag and a key press write the same units.
      */
     bandDragged(state, action: PayloadAction<number>) {
-      state.stripHeight = clamp(Math.round(action.payload), MIN_STRIP, MAX_STRIP);
+      state.stripHeight = normalizeStripHeight(action.payload);
     },
     /**
      * The pen, on or off. Arming it puts the annotation tool away — one tool at a

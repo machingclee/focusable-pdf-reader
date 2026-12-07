@@ -40,7 +40,6 @@ export const ThumbnailView = memo(function ThumbnailView({
   /** In the band around the rail, two-way: it paints on the way in, releases on the way out. */
   const [near, setNear] = useState(false);
   const scale = width / page.width;
-  const cssHeight = page.height * scale;
 
   useEffect(() => {
     const node = buttonRef.current;
@@ -102,7 +101,10 @@ export const ThumbnailView = memo(function ThumbnailView({
       aria-current={lead ? "page" : undefined}
       aria-label={`Go to page ${page.index}`}
     >
-      <span className="thumb-shell" style={{ width, height: cssHeight }}>
+      <span
+        className="thumb-shell"
+        style={{ aspectRatio: `${page.width} / ${page.height}` }}
+      >
         <canvas ref={canvasRef} />
       </span>
       <span className="thumb-label">{page.index}</span>

@@ -61,6 +61,7 @@ import {
 import { PDFThumbnailRail } from "../thumbs/PDFThumbnailRail";
 import { PdfDocumentsPanel } from "../documents/PdfDocumentsPanel";
 import { PdfTabBar } from "../tabs/PdfTabBar";
+import { useWindowTabDock } from "../tabs/useWindowTabDock";
 import { LibraryTab } from "../../components/library/LibraryTab";
 import { ViewerStage } from "../../components/stage/ViewerStage";
 import { useHighlightPenSession } from "../../components/highlight/useHighlightPenSession";
@@ -101,7 +102,7 @@ import {
   restoredEventLogPanelWidth,
 } from "../../eventLogPanel";
 
-import type { PdfLinkActions } from "../../pdf";
+import { fileNameFromPath, type PdfLinkActions } from "../../pdf";
 import { resolvePdfLinkDestination } from "../../pdfLinks";
 import { openExternalLink } from "../../markdown/links";
 import { findParagraphAt, paragraphBoxesFromTextLayer } from "../../paragraph";
@@ -109,7 +110,7 @@ import { findParagraphAt, paragraphBoxesFromTextLayer } from "../../paragraph";
 import { placeStripPoint, STRIP_LINE_FRACTION, type StripPlacement } from "../../stripLine";
 import { restoreReady } from "../../restoreScroll";
 import { bandPlacement, bandSnapshot } from "../../scrollBand";
-import { stripSelectBand } from "../../stripSelect";
+import { maxStripHeightPt, stripSelectBand } from "../../stripSelect";
 import { zoomAnchorInArea } from "../../zoomAnchor";
 import {
   fitZoom,
@@ -165,6 +166,10 @@ import {
   toastShown,
 } from "../../store/slices/panelsSlice";
 import {
+  DEFAULT_BLUR,
+  DEFAULT_STRIP,
+  FALLBACK_MAX_STRIP,
+  MIN_STRIP,
   annotationToolArmed,
   annotationToolToggled,
   focusModeChanged,
@@ -184,7 +189,9 @@ import {
   selectClosedPdfIds,
   tabActivated,
   tabClosed,
+  tabDetached,
   tabForgotten,
+  tabInsertedAt,
   tabLabelsSynced,
   tabsOpened,
 } from "../../store/slices/pdfTabsSlice";
@@ -201,8 +208,13 @@ import {
 } from "../../store/slices/appSlice";
 import { parseViewerRequest } from "../../viewerRequest";
 import {
+  DOCUMENT_VIEWER_PREFIX,
   ViewerEvent,
+  clientToScreenPoint,
   closeFocusedWindow,
+  closeWindowByLabel,
+  currentLabel,
+  focusCurrentWindow,
   isTauri,
   openAppWindow,
   openDocumentViewerWindow,
@@ -217,6 +229,7 @@ import {
   type PassageTarget,
   type ShowAnnotationRequest,
   type StripBand,
+  type WindowDockPayload,
 } from "../../windowBridge";
 import { savedStripGeometry } from "../../stripAnchor";
 import { STRIP_STEP, stripScreenPx } from "../../stripMetrics";
@@ -245,11 +258,6 @@ import { MAX_ZOOM, MIN_ZOOM } from "../../viewerLimits";
 import { NO_PAN, type PanPoint } from "../../zoomPan";
 
 const APP_TITLE = "PDF Focus Viewer";
-
-const MIN_STRIP = 10;
-const MAX_STRIP = 640;
-const DEFAULT_STRIP = 160;
-const DEFAULT_BLUR = 5;
 
 /**
  * How much wider a double-click opens the band than the paragraph's own box, in
@@ -280,6 +288,7 @@ const PDF_PEN_SESSION = 0;
 export function ViewerWindow() {
   const stageRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const tabBarRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const focusOverlayRef = useRef<HTMLDivElement>(null);
@@ -406,7 +415,21 @@ export function ViewerWindow() {
   const setZoom = useCallback((next: number) => dispatch(zoomChanged(next)), [dispatch]);
   const setCurrentPage = useCallback((page: number) => dispatch(pageShown(page)), [dispatch]);
   const setPageLayout = useCallback((next: PageLayout) => dispatch(layoutChanged(next)), [dispatch]);
-  const setStripHeight = useCallback((pt: number) => dispatch(stripHeightChanged(pt)), [dispatch]);
+  const maxStripHeightForPage = useCallback((pageIndex?: number | null) => {
+    return maxStripHeightPt(
+      pdfRef.current?.pages,
+      pageIndex ?? contentLockRef.current?.page ?? currentPageRef.current,
+      MIN_STRIP,
+      FALLBACK_MAX_STRIP,
+    );
+  }, []);
+  const setStripHeight = useCallback(
+    (pt: number, maxPt?: number) => {
+      const ceiling = maxPt ?? maxStripHeightForPage();
+      dispatch(stripHeightChanged(clamp(pt, MIN_STRIP, Math.max(MIN_STRIP, ceiling))));
+    },
+    [dispatch, maxStripHeightForPage],
+  );
   const setFocusMode = useCallback((on: boolean) => dispatch(focusModeChanged(on)), [dispatch]);
   const setHighlightMode = useCallback((on: boolean) => dispatch(highlightModeSet(on)), [dispatch]);
   const setHighlightBrush = useCallback(
@@ -495,17 +518,42 @@ export function ViewerWindow() {
    * page's menu — is put away through `onOpened` / `onClosed`, which is the one
    * thing the session cannot know about.
    */
+  /** Persists the open tab order and active selection; assigned once `appState` hooks exist below. */
+  const persistOpenedTabsRef = useRef<(ids: number[], activeId: number | null) => void>(() => {});
+  /** Slot requested by a docked window whose document id was resolved during import. */
+  const pendingDockInsertIndexRef = useRef<number | null>(null);
+  /** Guards against double-detaching the same tab while its new window is opening. */
+  const detachingTabIdsRef = useRef(new Set<number>());
+
   /**
    * A library open becomes a tab, and the first document of the batch is the
    * one on screen. The others stay in the strip until the reader chooses them.
    * A document already open is not opened twice: its tab is the one shown.
    */
   const adoptImportedTabs = useCallback((documents: PdfDocumentWithNotes[]) => {
-    dispatch(tabsOpened(documents.map((document) => ({
-      documentId: document.id,
-      path: document.file_path,
-      name: document.name,
-    }))));
+    const insertIndex = pendingDockInsertIndexRef.current;
+    pendingDockInsertIndexRef.current = null;
+    if (insertIndex !== null && documents.length === 1) {
+      const document = documents[0]!;
+      dispatch(
+        tabInsertedAt({
+          tab: {
+            documentId: document.id,
+            path: document.file_path,
+            name: document.name,
+          },
+          index: insertIndex,
+        }),
+      );
+    } else {
+      dispatch(tabsOpened(documents.map((document) => ({
+        documentId: document.id,
+        path: document.file_path,
+        name: document.name,
+      }))));
+    }
+    const { tabs, activeId } = store.getState().pdfTabs;
+    persistOpenedTabsRef.current(tabs.map((tab) => tab.documentId), activeId);
   }, [dispatch]);
 
   const session = usePdfDocumentSession({
@@ -826,6 +874,70 @@ export function ViewerWindow() {
   );
   const { data: appState } = appStateApi.endpoints.getAppState.useQuery();
   const [updateAppState] = appStateApi.endpoints.updateAppState.useMutation();
+  /** Last open-tab list + active selection persisted to `app_state_opened_pdf`. */
+  const persistedOpenedStateRef = useRef<{ ids: number[]; activeId: number | null } | null>(null);
+  /** Launch restore runs at most once per window, when `GET /app-state` first answers. */
+  const openedPdfsRestoredRef = useRef(false);
+
+  /** Write the left-to-right open tab order and active tab into `app_state_opened_pdf`. */
+  const persistOpenedTabs = useCallback(
+    (ids: number[], activeId: number | null) => {
+      if (isViewerWindow) return;
+      const resolvedActiveId = activeId !== null && ids.includes(activeId) ? activeId : (ids[0] ?? null);
+      const previous = persistedOpenedStateRef.current;
+      if (
+        previous &&
+        previous.activeId === resolvedActiveId &&
+        previous.ids.length === ids.length &&
+        previous.ids.every((id, index) => id === ids[index])
+      ) {
+        return;
+      }
+      persistedOpenedStateRef.current = { ids, activeId: resolvedActiveId };
+      void updateAppState({
+        opened_pdf_document_ids: ids,
+        active_opened_pdf_document_id: resolvedActiveId,
+      });
+    },
+    [isViewerWindow, updateAppState],
+  );
+  persistOpenedTabsRef.current = persistOpenedTabs;
+
+  // On app launch, restore the remembered open PDFs in their saved left-to-right
+  // tab order and select/load the previously active document by default.
+  useEffect(() => {
+    if (isViewerWindow || openedPdfsRestoredRef.current || !appState) return;
+    openedPdfsRestoredRef.current = true;
+    const savedIds = appState.opened_pdfs.map((entry) => entry.pdf_document_id);
+    const savedActiveId =
+      appState.opened_pdfs.find((entry) => entry.is_active)?.pdf_document_id ??
+      savedIds[0] ??
+      null;
+    persistedOpenedStateRef.current = { ids: savedIds, activeId: savedActiveId };
+    if (appState.opened_pdfs.length === 0) return;
+    // If a PDF was already opened during launch (e.g. via Dock drop / Open With),
+    // leave what the user explicitly opened on screen.
+    if (openDocRef.current !== null || store.getState().pdfTabs.tabs.length > 0) return;
+    const restoredTabs = appState.opened_pdfs.map((entry) => ({
+      documentId: entry.pdf_document.id,
+      path: entry.pdf_document.file_path,
+      name: entry.pdf_document.name,
+    }));
+    dispatch(tabsOpened(restoredTabs));
+    if (savedActiveId !== null) dispatch(tabActivated(savedActiveId));
+    if (!isTauri()) return;
+    const activeTab = restoredTabs.find((tab) => tab.documentId === savedActiveId) ?? restoredTabs[0];
+    const candidates = activeTab
+      ? [activeTab, ...restoredTabs.filter((tab) => tab.documentId !== activeTab.documentId)]
+      : [];
+    void (async () => {
+      for (const tab of candidates) {
+        if (openDocRef.current !== null) return;
+        const opened = await openViaLibrary(tab.path, tab.name);
+        if (opened) return;
+      }
+    })();
+  }, [appState, dispatch, isViewerWindow, openDocRef, openViaLibrary]);
   /**
    * The open document's saved strips, for the note badges.
    *
@@ -853,6 +965,8 @@ export function ViewerWindow() {
       openPath ? (savedDocuments?.find((document) => document.file_path === openPath)?.id ?? null) : null,
     [openPath, savedDocuments],
   );
+  const openDocumentIdRef = useRef<number | null>(openDocumentId);
+  openDocumentIdRef.current = openDocumentId;
   const { data: documentHighlights = "[]" } = pdfDocumentApi.endpoints.getHighlights.useQuery(
     openDocumentId ?? 0,
     { skip: openDocumentId == null },
@@ -2126,15 +2240,16 @@ export function ViewerWindow() {
       const placement = bandPlacement(band, stage ? stage.getBoundingClientRect().height : 0);
       contentLockRef.current = placement.lock;
       parkedCenterYRef.current = placement.centerY;
-      const height = clamp(band.heightPt, MIN_STRIP, MAX_STRIP);
+      const maxHeightPt = maxStripHeightForPage(band.lock?.page);
+      const height = clamp(band.heightPt, MIN_STRIP, maxHeightPt);
       // The layout pass reads the ref, not the render: the band must be the height
       // of the place being walked to in the frame the scroll lands, not the next.
       stripHeightRef.current = height;
-      setStripHeight(height);
+      setStripHeight(height, maxHeightPt);
       setDisplayStripId(band.stripId);
       setFocusMode(true);
     },
-    [setDisplayStripId, setFocusMode, setStripHeight],
+    [maxStripHeightForPage, setDisplayStripId, setFocusMode, setStripHeight],
   );
 
   /**
@@ -2443,14 +2558,22 @@ export function ViewerWindow() {
     if (!chosen) return;
     if (openDocRef.current?.path === chosen.path) {
       dispatch(tabActivated(documentId));
+      const { tabs, activeId } = store.getState().pdfTabs;
+      persistOpenedTabs(tabs.map((tab) => tab.documentId), activeId);
       return;
     }
     const previous = store.getState().pdfTabs.activeId;
     dispatch(tabActivated(documentId));
+    const { tabs, activeId } = store.getState().pdfTabs;
+    persistOpenedTabs(tabs.map((tab) => tab.documentId), activeId);
     void openViaLibrary(chosen.path, chosen.name).then((opened) => {
-      if (!opened && previous != null) dispatch(tabActivated(previous));
+      if (!opened && previous != null) {
+        dispatch(tabActivated(previous));
+        const reverted = store.getState().pdfTabs;
+        persistOpenedTabs(reverted.tabs.map((tab) => tab.documentId), reverted.activeId);
+      }
     });
-  }, [dispatch, openViaLibrary]);
+  }, [dispatch, openViaLibrary, persistOpenedTabs]);
 
   /**
    * Close this tab. The one on screen, closed, gives way to its neighbour; the
@@ -2459,6 +2582,8 @@ export function ViewerWindow() {
   const closePdfTab = useCallback((documentId: number) => {
     const wasActive = store.getState().pdfTabs.activeId === documentId;
     dispatch(tabClosed(documentId));
+    const { tabs, activeId } = store.getState().pdfTabs;
+    persistOpenedTabs(tabs.map((tab) => tab.documentId), activeId);
     if (!wasActive) return;
     const next = selectActivePdfTab(store.getState());
     if (!next) {
@@ -2469,7 +2594,130 @@ export function ViewerWindow() {
     void openViaLibrary(next.path, next.name).then((opened) => {
       if (!opened) closePdf();
     });
-  }, [closePdf, dispatch, openViaLibrary]);
+  }, [closePdf, dispatch, openViaLibrary, persistOpenedTabs]);
+
+  /**
+   * Tear a tab out of the strip into a viewer window of its own and remove it
+   * from this window's open tabs list.
+   */
+  const detachPdfTab = useCallback(
+    (documentId: number, clientPoint: { x: number; y: number }) => {
+      if (detachingTabIdsRef.current.has(documentId)) return;
+      const tab = store.getState().pdfTabs.tabs.find((entry) => entry.documentId === documentId);
+      if (!tab) return;
+      detachingTabIdsRef.current.add(documentId);
+      void (async () => {
+        try {
+          const dropPoint = await clientToScreenPoint(clientPoint);
+          await openDocumentViewerWindow({
+            documentId: tab.documentId,
+            filePath: tab.path,
+            documentName: tab.name,
+            ...(dropPoint ? { dropPoint } : {}),
+          });
+        } catch (cause) {
+          console.error(cause);
+          setSavedToast("Could not open the document's window.");
+          return;
+        } finally {
+          detachingTabIdsRef.current.delete(documentId);
+        }
+        const wasActive = store.getState().pdfTabs.activeId === documentId;
+        dispatch(tabDetached(documentId));
+        const { tabs, activeId } = store.getState().pdfTabs;
+        persistOpenedTabs(tabs.map((entry) => entry.documentId), activeId);
+        if (!wasActive) return;
+        const next = selectActivePdfTab(store.getState());
+        if (!next) {
+          closePdf();
+          return;
+        }
+        if (openDocRef.current?.path === next.path) return;
+        void openViaLibrary(next.path, next.name).then((opened) => {
+          if (!opened) closePdf();
+        });
+      })();
+    },
+    [closePdf, dispatch, openDocRef, openViaLibrary, persistOpenedTabs, setSavedToast],
+  );
+
+  /**
+   * Accept a detached PDF window dropped onto the main window's PDF tab bar:
+   * close that window and open the PDF back into the main window at `insertIndex`.
+   */
+  const dockWindowPdf = useCallback(
+    (payload: WindowDockPayload, insertIndex: number) => {
+      const closeSourceAndFocus = () => {
+        void closeWindowByLabel(payload.sourceLabel);
+        void focusCurrentWindow();
+      };
+      if (payload.documentId !== null) {
+        const currentTabs = store.getState().pdfTabs.tabs;
+        const existingIndex = currentTabs.findIndex((tab) => tab.documentId === payload.documentId);
+        // `insertIndex` is the final slot in the list after removing any existing
+        // copy of this document; map to `tabInsertedAt`'s pre-removal gap index.
+        const gapIndex =
+          existingIndex >= 0 && existingIndex < insertIndex ? insertIndex + 1 : insertIndex;
+        dispatch(
+          tabInsertedAt({
+            tab: {
+              documentId: payload.documentId,
+              path: payload.filePath,
+              name: payload.documentName,
+            },
+            index: gapIndex,
+          }),
+        );
+        const { tabs, activeId } = store.getState().pdfTabs;
+        persistOpenedTabs(tabs.map((tab) => tab.documentId), activeId);
+        closeSourceAndFocus();
+        if (openDocRef.current?.path !== payload.filePath) {
+          void openViaLibrary(payload.filePath, payload.documentName);
+        }
+        return;
+      }
+      pendingDockInsertIndexRef.current = insertIndex;
+      closeSourceAndFocus();
+      void openViaLibrary(payload.filePath, payload.documentName).then((opened) => {
+        if (!opened && pendingDockInsertIndexRef.current === insertIndex) {
+          pendingDockInsertIndexRef.current = null;
+        }
+      });
+    },
+    [dispatch, openDocRef, openViaLibrary, persistOpenedTabs],
+  );
+
+  /** Resolve the document this detached viewer window holds, for top-bar drag docking. */
+  const getDockableDocument = useCallback(() => {
+    const activeTab = selectActivePdfTab(store.getState());
+    if (activeTab) {
+      return {
+        documentId: activeTab.documentId,
+        filePath: activeTab.path,
+        documentName: activeTab.name,
+      };
+    }
+    const filePath = openPathRef.current ?? viewerRequest?.filePath ?? null;
+    if (!filePath) return null;
+    let documentId = openDocumentIdRef.current;
+    if (documentId === null) {
+      const label = currentLabel();
+      if (label.startsWith(DOCUMENT_VIEWER_PREFIX)) {
+        const parsed = Number.parseInt(label.slice(DOCUMENT_VIEWER_PREFIX.length), 10);
+        if (Number.isSafeInteger(parsed) && parsed >= 1) documentId = parsed;
+      }
+    }
+    const documentName = pdfRef.current?.sourceName ?? fileNameFromPath(filePath);
+    return { documentId, filePath, documentName };
+  }, [pdfRef, viewerRequest]);
+
+  const tabDockPreview = useWindowTabDock({
+    isViewerWindow,
+    view,
+    tabBarRef,
+    getOpenDocument: getDockableDocument,
+    onDockDrop: dockWindowPdf,
+  });
 
   /**
    * ⌘⇧T. The closed ids are a stack: the last one closed is the one opened.
@@ -2500,11 +2748,13 @@ export function ViewerWindow() {
           path: document.file_path,
           name: document.name,
         }]));
+        const { tabs, activeId } = store.getState().pdfTabs;
+        persistOpenedTabs(tabs.map((tab) => tab.documentId), activeId);
         return;
       }
       await openViaLibrary(document.file_path, document.name);
     })();
-  }, [dispatch, openViaLibrary, setSavedToast]);
+  }, [dispatch, openViaLibrary, persistOpenedTabs, setSavedToast]);
 
   /** Close this window — the traffic light by another route. */
   const closeAppWindow = useCallback(() => {
@@ -2799,12 +3049,14 @@ export function ViewerWindow() {
     const marquee = stripSelectRef.current;
     const stageRect = host.getBoundingClientRect();
     const startY = event.clientY - stageRect.top;
+    const pressedPage = pageElementAtPoint(scrollerRef.current, event.clientX, event.clientY);
     // Two Pages: the area being drawn belongs to the page under the press, not
     // the whole stage. The facing page stays outside the strip.
-    const drawnPage =
-      pageLayoutRef.current === "two"
-        ? pageElementAtPoint(scrollerRef.current, event.clientX, event.clientY)
-        : null;
+    const drawnPage = pageLayoutRef.current === "two" ? pressedPage : null;
+    const pressedPageNumber = Number(pressedPage?.dataset.page);
+    const maxHeightPt = maxStripHeightForPage(
+      Number.isFinite(pressedPageNumber) ? pressedPageNumber : null,
+    );
 
     /** Draw one frame of the area, and keep it: the release commits the last one. */
     const show = (band: ReturnType<typeof stripSelectBand>) => {
@@ -2839,7 +3091,7 @@ export function ViewerWindow() {
         stageHeight: box.height,
         zoom: zoomRef.current || 1,
         minHeightPt: MIN_STRIP,
-        maxHeightPt: MAX_STRIP,
+        maxHeightPt,
       });
     };
 
@@ -2871,7 +3123,7 @@ export function ViewerWindow() {
 
       const centerY = band.top + band.height / 2;
       stripHeightRef.current = band.heightPt;
-      setStripHeight(band.heightPt);
+      setStripHeight(band.heightPt, maxHeightPt);
       // The band rides the page under its centre. In Single Page that point is
       // the stage's own middle rather than the pointer, because the area is the
       // full width of the stage and the pointer may have left the page sideways.
@@ -3007,8 +3259,9 @@ export function ViewerWindow() {
     const grabbedEdgeY = stage.getBoundingClientRect().top + (edge === "top" ? startTop : startBottom);
     const grabOffset = startPointerY - grabbedEdgeY;
     const zoom = zoomRef.current || 1;
+    const maxHeightPt = maxStripHeightForPage();
     const minHole = MIN_STRIP * zoom;
-    const maxHole = MAX_STRIP * zoom;
+    const maxHole = maxHeightPt * zoom;
     dragLockRef.current = { holeTop: startTop, holeHeight: startHeight };
 
     const applyHole = (clientX: number, clientY: number, commit: boolean) => {
@@ -3025,7 +3278,7 @@ export function ViewerWindow() {
       }
       const nextHeight = newHole / zoom;
       stripHeightRef.current = nextHeight;
-      setStripHeight(nextHeight);
+      setStripHeight(nextHeight, maxHeightPt);
       dragLockRef.current = { holeTop: newTop, holeHeight: newHole };
       cursorRef.current = { x: clientX, y: clientY };
       if (commit) {
@@ -3114,18 +3367,20 @@ export function ViewerWindow() {
         const fallbackBoxes = pdfRef.current?.pages.find(
           (page) => page.index === Number(pageEl.dataset.page),
         )?.text.runs ?? [];
+        const pageNumber = Number(pageEl.dataset.page);
+        const maxHeightPt = maxStripHeightForPage(Number.isFinite(pageNumber) ? pageNumber : null);
         // `slack` is the opening built in, so the passage is framed on arrival
         // instead of after a couple of `]` presses.
         const paragraph = findParagraphAt(liveBoxes.length > 0 ? liveBoxes : fallbackBoxes, x, y, {
           minHeight: MIN_STRIP,
-          maxHeight: MAX_STRIP,
+          maxHeight: maxHeightPt,
           slack: DOUBLE_CLICK_SLACK,
         });
         if (paragraph) {
           const holeTop = pageRect.top - stageRect.top + paragraph.top * zoom;
           const holeHeight = paragraph.height * zoom;
           stripHeightRef.current = paragraph.height;
-          setStripHeight(paragraph.height);
+          setStripHeight(paragraph.height, maxHeightPt);
           const nextCenter = holeTop + holeHeight / 2;
           commitStripCenter(clientX, stageRect.top + nextCenter, nextCenter);
         } else {
@@ -3143,7 +3398,7 @@ export function ViewerWindow() {
       requestAnimationFrame(layout.layoutOverlays);
       return true;
     },
-    [commitStripCenter, editAnnotationAtPress, layout, setStripHeight],
+    [commitStripCenter, editAnnotationAtPress, layout, maxStripHeightForPage, setStripHeight],
   );
 
   /**
@@ -3174,7 +3429,13 @@ export function ViewerWindow() {
       // The band now stands for this row: a resize is written back to it rather
       // than saved as another strip.
       setDisplayStripId(strip.id);
-      setStripHeight(clamp(strip.height, MIN_STRIP, MAX_STRIP));
+      const maxHeightPt =
+        strip.page_height > 0
+          ? Math.max(MIN_STRIP, strip.page_height)
+          : maxStripHeightForPage(strip.page_number);
+      const height = clamp(strip.height, MIN_STRIP, maxHeightPt);
+      stripHeightRef.current = height;
+      setStripHeight(height, maxHeightPt);
       setFocusMode(true);
 
       if (options.keepScroll) {
@@ -3197,7 +3458,7 @@ export function ViewerWindow() {
       pendingPageRestore.current = strip.page_number;
       session.bumpRestore();
     },
-    [layout, rememberPlace],
+    [layout, maxStripHeightForPage, rememberPlace, setStripHeight],
   );
 
   /**
@@ -3744,6 +4005,14 @@ export function ViewerWindow() {
   const onDocumentDeleted = useCallback(
     async (document: PdfDocumentListItem) => {
       dispatch(tabForgotten(document.id));
+      if (persistedOpenedStateRef.current) {
+        const nextIds = persistedOpenedStateRef.current.ids.filter((id) => id !== document.id);
+        const nextActive =
+          persistedOpenedStateRef.current.activeId === document.id
+            ? null
+            : persistedOpenedStateRef.current.activeId;
+        persistedOpenedStateRef.current = { ids: nextIds, activeId: nextActive };
+      }
       const remaining = pdfDocumentApi.endpoints.listDocuments.select()(store.getState()).data ?? [];
       const next = deletedOpenDocument(openDocRef.current?.path, document.file_path, remaining);
       if (next.action === "leave") return;
@@ -3798,11 +4067,13 @@ export function ViewerWindow() {
           path: document.file_path,
           name: document.name,
         }]));
+        const { tabs, activeId } = store.getState().pdfTabs;
+        persistOpenedTabs(tabs.map((tab) => tab.documentId), activeId);
         return;
       }
       if (!(await openViaLibrary(document.file_path, document.name))) switchView("library");
     },
-    [dispatch, openViaLibrary],
+    [dispatch, openViaLibrary, persistOpenedTabs],
   );
 
   /**
@@ -4286,7 +4557,14 @@ export function ViewerWindow() {
             {/* The open PDFs. The Library never draws this: the strip lives in
                 the PDF view, under its toolbar, and that view is what is hidden
                 when the Library is the tab on screen. */}
-            <PdfTabBar onSelect={selectPdfTab} onClose={closePdfTab} />
+            <PdfTabBar
+              barRef={tabBarRef}
+              onSelect={selectPdfTab}
+              onClose={closePdfTab}
+              onReorder={(orderedIds) => persistOpenedTabs(orderedIds, store.getState().pdfTabs.activeId)}
+              onDetach={isTauri() ? detachPdfTab : undefined}
+              dockPreview={tabDockPreview}
+            />
 
             <div className="workspace">
               {documentsMounted && (

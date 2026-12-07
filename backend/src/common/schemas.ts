@@ -163,22 +163,45 @@ export const PdfTagSchema = z.object({
   document_count: z.number().int().describe("Assignments that still point at this tag"),
 });
 
+/** One opened PDF tab in `app_state_opened_pdf`, ordered left to right. */
+export const AppStateOpenedPdfSchema = z.object({
+  id: z.number().int(),
+  pdf_document_id: z.number().int(),
+  ordering: z.number().int().describe("Left-to-right tab position, 0 first"),
+  is_active: z.boolean().describe("Whether this tab is actively selected"),
+  pdf_document: z.object({
+    id: z.number().int(),
+    name: z.string(),
+    file_path: z.string(),
+  }),
+});
+
 /** The one settings row. A null column has never been written. */
 export const AppStateSchema = z.object({
   id: z.number().int(),
   notes_panel_width: z.number().int().nullable(),
   event_log_panel_width: z.number().int().nullable(),
   notes_documents_width: z.number().int().nullable(),
-  last_opened_pdf_document_id: z.number().int().nullable(),
+  opened_pdfs: z.array(AppStateOpenedPdfSchema),
   updated_at: z.number(),
 });
 
-/** `PATCH /app-state` writes only the columns it names. */
+/** `PATCH /app-state` writes only the fields it names. */
 export const UpdateAppStateBodySchema = z.object({
   notes_panel_width: z.number().int().min(1).max(10_000).optional(),
   event_log_panel_width: z.number().int().min(1).max(10_000).optional(),
   notes_documents_width: z.number().int().min(1).max(10_000).optional(),
-  last_opened_pdf_document_id: z.number().int().min(1).nullable().optional(),
+  opened_pdf_document_ids: z
+    .array(z.number().int().min(1))
+    .optional()
+    .describe("Opened PDF document ids from left to right; replaces app_state_opened_pdf"),
+  active_opened_pdf_document_id: z
+    .number()
+    .int()
+    .min(1)
+    .nullable()
+    .optional()
+    .describe("Which opened PDF tab is actively selected; must belong to the opened list when non-null"),
 });
 
 export const NoteWithDocumentSchema = NoteSchema.extend({
@@ -240,14 +263,14 @@ export const ResolveDocumentBodySchema = z.object({
   update_name: z.boolean().optional().describe("Overwrite a name the user edited"),
   /**
    * The documents column's "Open PDF in new window". That window resolves the
-   * same document so it can show it, and that resolve must not become
-   * `last_opened_pdf_document_id`. Absent means this is the window the app
-   * should remember.
+   * same document so it can show it, and that resolve must not add it to
+   * `app_state_opened_pdf`. Absent means this is the window the app should
+   * remember.
    */
   in_new_window: z
     .boolean()
     .optional()
-    .describe("A window of its own: do not remember this document as the last opened"),
+    .describe("A window of its own: do not record this document in opened_pdfs"),
 });
 
 export const RenameDocumentBodySchema = z.object({

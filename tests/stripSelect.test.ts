@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { MIN_SELECT_PX, stripSelectBand } from "../src/stripSelect";
+import { MIN_SELECT_PX, maxStripHeightPt, stripSelectBand } from "../src/stripSelect";
+import viewerReducer, {
+  DEFAULT_STRIP,
+  MIN_STRIP,
+  bandDragged,
+  initialViewerState,
+  stripHeightChanged,
+} from "../src/store/slices/viewerSlice";
 
 const base = {
   startY: 300,
@@ -7,7 +14,7 @@ const base = {
   stageHeight: 1000,
   zoom: 1,
   minHeightPt: 10,
-  maxHeightPt: 640,
+  maxHeightPt: 842,
 };
 
 describe("stripSelectBand", () => {
@@ -35,19 +42,39 @@ describe("stripSelectBand", () => {
     expect(stripSelectBand({ ...base, currentY: 300 + MIN_SELECT_PX }).chosen).toBe(true);
   });
 
-  test("the area stops at the strip's maximum and the press edge stays put", () => {
-    // 680px of travel cannot be a 680pt strip; the press edge must not jump.
-    const band = stripSelectBand({ ...base, currentY: 980 });
-    expect(band.height).toBe(640);
-    expect(band.top).toBe(300);
-    expect(band.heightPt).toBe(640);
+  test("the area can span a full PDF page height and stops there with the press edge put", () => {
+    // A full A4 page (~842pt) dragged past its own height caps at the page height,
+    // not at the old 640pt reading-strip ceiling, and the press edge stays put.
+    const band = stripSelectBand({
+      ...base,
+      startY: 50,
+      currentY: 960,
+      maxHeightPt: 842,
+    });
+    expect(band.height).toBe(842);
+    expect(band.top).toBe(50);
+    expect(band.heightPt).toBe(842);
+  });
+
+  test("zoomed out, the drag still covers the full PDF page height and caps at it", () => {
+    // A4 page (842pt) at 50% zoom is 421px tall on screen: dragging 500px caps at 421px (842pt).
+    const band = stripSelectBand({
+      ...base,
+      startY: 100,
+      currentY: 600,
+      zoom: 0.5,
+      maxHeightPt: 842,
+    });
+    expect(band.height).toBe(421);
+    expect(band.top).toBe(100);
+    expect(band.heightPt).toBe(842);
   });
 
   test("an upward drag past the maximum keeps the press edge put too", () => {
-    const band = stripSelectBand({ ...base, startY: 900, currentY: 100 });
-    expect(band.height).toBe(640);
-    expect(band.top).toBe(260);
-    expect(band.heightPt).toBe(640);
+    const band = stripSelectBand({ ...base, startY: 950, currentY: 20, maxHeightPt: 842 });
+    expect(band.height).toBe(842);
+    expect(band.top).toBe(108);
+    expect(band.heightPt).toBe(842);
   });
 
   test("the area cannot leave the stage", () => {
@@ -88,5 +115,67 @@ describe("stripSelectBand", () => {
     expect(Number.isFinite(broken.top)).toBe(true);
     expect(Number.isFinite(broken.height)).toBe(true);
     expect(Number.isFinite(broken.heightPt)).toBe(true);
+  });
+});
+
+describe("maxStripHeightPt", () => {
+  const pages = [
+    { index: 1, height: 595 },
+    { index: 2, height: 841.89 },
+    { index: 3, height: 1200 },
+  ];
+
+  test("returns the named page's height", () => {
+    expect(maxStripHeightPt(pages, 1)).toBe(595);
+    expect(maxStripHeightPt(pages, 2)).toBe(841.89);
+    expect(maxStripHeightPt(pages, 3)).toBe(1200);
+  });
+
+  test("falls back to the tallest page when no page index matches", () => {
+    expect(maxStripHeightPt(pages, null)).toBe(1200);
+    expect(maxStripHeightPt(pages, 99)).toBe(1200);
+  });
+
+  test("never drops below minHeightPt on a tiny page", () => {
+    expect(maxStripHeightPt([{ index: 1, height: 4 }], 1, 10)).toBe(10);
+  });
+
+  test("uses the fallback ceiling when no PDF is loaded", () => {
+    expect(maxStripHeightPt(null, 1, 10, 640)).toBe(640);
+    expect(maxStripHeightPt([], null, 10, 640)).toBe(640);
+  });
+});
+
+describe("viewerSlice stripHeight", () => {
+  test("does not cap stripHeight at 640pt for tall PDF pages", () => {
+    const start = initialViewerState({
+      pageLayout: "single",
+      railOpen: true,
+      stripHeight: 841.89,
+      stripBlur: 5,
+    });
+    expect(start.stripHeight).toBe(841.89);
+
+    const resized = viewerReducer(start, stripHeightChanged(1200));
+    expect(resized.stripHeight).toBe(1200);
+
+    const dragged = viewerReducer(resized, bandDragged(950.25));
+    expect(dragged.stripHeight).toBe(950.25);
+  });
+
+  test("still enforces MIN_STRIP and ignores non-finite values", () => {
+    const start = initialViewerState({
+      pageLayout: "single",
+      railOpen: true,
+      stripHeight: 2,
+      stripBlur: 5,
+    });
+    expect(start.stripHeight).toBe(MIN_STRIP);
+
+    const floored = viewerReducer(start, stripHeightChanged(3));
+    expect(floored.stripHeight).toBe(MIN_STRIP);
+
+    const broken = viewerReducer(start, stripHeightChanged(Number.NaN));
+    expect(broken.stripHeight).toBe(DEFAULT_STRIP);
   });
 });

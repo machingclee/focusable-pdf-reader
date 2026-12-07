@@ -16,6 +16,11 @@ import { useEffect, useRef, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { currentBrush, horizontalMark, subscribeBrush, type PagePoint } from "../../stripHighlight";
 import { pointerSpot } from "../../pointerSpot";
+import {
+  resolveHighlightY,
+  setActiveHighlightStrokeY,
+  subscribeHighlightYLock,
+} from "../../highlightYLock";
 
 type PageGeom = { left: number; top: number; cssPerPoint: number };
 
@@ -59,6 +64,16 @@ export function PdfPagePen({
     };
   };
 
+  const syncActiveStrokeY = () => {
+    const anchor = anchorRef.current;
+    const geom = geomRef.current;
+    if (!anchor || !geom) {
+      setActiveHighlightStrokeY(null);
+      return;
+    }
+    setActiveHighlightStrokeY(geom.top + (anchor.y + currentBrush() / 2) * geom.cssPerPoint);
+  };
+
   /**
    * Put the brush under the pointer.
    *
@@ -75,16 +90,21 @@ export function PdfPagePen({
    * Centring it means the thickness grows both ways and the pointer stays where
    * the reader left it. The stroke follows the same rule (`strokeTop`), so the
    * press does not move the band either.
+   *
+   * Holding Shift freezes the vertical coordinate (`resolveHighlightY`), so the
+   * idle cursor moves strictly horizontally and disconnected highlights stay
+   * aligned on the same line.
    */
-  const placeStub = (clientX: number, clientY: number) => {
+  const placeStub = (clientX: number, clientY: number, shiftKey?: boolean) => {
     const node = stubRef.current;
     lastPointRef.current = { clientX, clientY };
+    const effectiveY = resolveHighlightY(clientY, shiftKey);
     const geom = geomRef.current ?? measure();
     if (!node || !geom) return;
     const anchor = anchorRef.current;
     const height = Math.max(currentBrush() * geom.cssPerPoint, 1);
     let x = clientX;
-    let y = clientY - height / 2;
+    let y = effectiveY - height / 2;
     let width = STUB_PX;
     if (anchor) {
       const ax = geom.left + anchor.x * geom.cssPerPoint;
@@ -133,6 +153,7 @@ export function PdfPagePen({
       const last = lastPointRef.current;
       if (!last) return;
       placeStub(last.clientX, last.clientY);
+      if (anchorRef.current) syncActiveStrokeY();
     });
     observer.observe(host);
     return () => observer.disconnect();
@@ -152,6 +173,7 @@ export function PdfPagePen({
   useEffect(
     () =>
       subscribeBrush(() => {
+        if (anchorRef.current) syncActiveStrokeY();
         const last = lastPointRef.current;
         if (last) placeStub(last.clientX, last.clientY);
       }),
@@ -159,6 +181,23 @@ export function PdfPagePen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
+
+  /**
+   * Releasing Shift frees the vertical lock with no pointer move to hang the
+   * redraw on, so the stub snaps back to the pointer's real Y immediately.
+   */
+  useEffect(() => {
+    const stop = subscribeHighlightYLock(() => {
+      const last = lastPointRef.current;
+      if (last) placeStub(last.clientX, last.clientY);
+    });
+    return () => {
+      if (anchorRef.current) setActiveHighlightStrokeY(null);
+      stop();
+    };
+    // The stub is written from this subscription, never from a render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /**
    * The cursor is already under the pointer when the pen goes down.
@@ -193,19 +232,22 @@ export function PdfPagePen({
   const onDown = (event: PointerEvent<HTMLSpanElement>) => {
     if (event.button !== 0) return;
     measure();
-    const point = pointAt(event.clientX, event.clientY);
+    const effectiveY = resolveHighlightY(event.clientY, event.shiftKey);
+    const point = pointAt(event.clientX, effectiveY);
     if (!point) return;
     event.preventDefault();
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
     const size = currentBrush();
     anchorRef.current = { x: point.x, y: strokeTop(point.y, size) };
-    placeStub(event.clientX, event.clientY);
+    syncActiveStrokeY();
+    placeStub(event.clientX, event.clientY, event.shiftKey);
   };
 
   const onUp = (event: PointerEvent<HTMLSpanElement>) => {
     const start = anchorRef.current;
     anchorRef.current = null;
+    setActiveHighlightStrokeY(null);
     hideStub();
     if (!start) return;
     const end = pointAt(event.clientX, event.clientY);
@@ -220,7 +262,7 @@ export function PdfPagePen({
         ref={hostRef}
         className="pdf-highlight-catch"
         onPointerDown={onDown}
-        onPointerMove={(event) => placeStub(event.clientX, event.clientY)}
+        onPointerMove={(event) => placeStub(event.clientX, event.clientY, event.shiftKey)}
         onPointerUp={onUp}
         onPointerCancel={onUp}
         onPointerLeave={() => {

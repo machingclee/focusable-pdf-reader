@@ -1,5 +1,5 @@
 /**
- * Opening links from inside a markdown note preview.
+ * Opening links from inside a rendered note.
  *
  * A note can link anywhere, and the webview must never navigate away: this is
  * a Tauri window whose whole state (open PDF, strip, zoom) lives in memory, so
@@ -11,6 +11,9 @@
  * already depends on the opener plugin.
  */
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
+
+/** Protocols safe to hand to `window.open` when running outside Tauri. */
+const BROWSER_PROTOCOLS = new Set(["http:", "https:", "mailto:", "tel:"]);
 
 /**
  * A link the webview must never navigate to. `#...` is an in-document jump
@@ -32,15 +35,23 @@ export function isExternalHref(href: string | null | undefined): boolean {
  * resolved against the dev server, for the same reason.
  */
 export async function openExternalLink(href: string): Promise<void> {
+  const trimmed = href.trim();
   let url: URL;
   try {
-    url = new URL(href);
+    url = new URL(trimmed);
   } catch {
     throw new Error(`Not an absolute link: ${href}`);
+  }
+  if (typeof window !== "undefined" && !("__TAURI_INTERNALS__" in window)) {
+    if (BROWSER_PROTOCOLS.has(url.protocol)) {
+      window.open(trimmed, "_blank", "noopener,noreferrer");
+      return;
+    }
+    throw new Error(`Unsupported link outside Tauri: ${href}`);
   }
   if (url.protocol === "file:") {
     await openPath(decodeURIComponent(url.pathname));
     return;
   }
-  await openUrl(href);
+  await openUrl(trimmed);
 }

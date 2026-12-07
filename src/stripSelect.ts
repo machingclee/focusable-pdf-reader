@@ -30,7 +30,7 @@ export type StripSelectInput = {
   stageHeight: number;
   /** Screen px per PDF point, so the area can be stored in points. */
   zoom: number;
-  /** The strip's limits, in PDF points (`MIN_STRIP` / `MAX_STRIP` in `App`). */
+  /** The strip's limits, in PDF points (typically `MIN_STRIP` to the page's height). */
   minHeightPt: number;
   maxHeightPt: number;
 };
@@ -55,6 +55,42 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 /**
+ * Maximum strip height in PDF points for a page (or the tallest page of the
+ * loaded PDF when no specific page is named).
+ *
+ * A saved note covers a slice of one page, so the focus area can grow all the
+ * way to that page's full height instead of stopping at a fixed reading-strip
+ * ceiling. Always returns at least `minHeightPt` so the clamp range stays valid
+ * even on degenerate pages.
+ */
+export function maxStripHeightPt(
+  pages: readonly { index: number; height: number }[] | null | undefined,
+  pageIndex?: number | null,
+  minHeightPt = 10,
+  fallbackMaxPt = 640,
+): number {
+  const floor = Math.max(0, finite(minHeightPt));
+  if (pages && pages.length > 0) {
+    if (pageIndex != null && Number.isFinite(pageIndex)) {
+      const target = pages.find((page) => page.index === pageIndex);
+      if (target && Number.isFinite(target.height) && target.height > 0) {
+        return Math.max(floor, target.height);
+      }
+    }
+    let tallest = 0;
+    for (const page of pages) {
+      if (Number.isFinite(page.height) && page.height > tallest) {
+        tallest = page.height;
+      }
+    }
+    if (tallest > 0) {
+      return Math.max(floor, tallest);
+    }
+  }
+  return Math.max(floor, finite(fallbackMaxPt));
+}
+
+/**
  * The area between the press and the pointer, and the strip it would become.
  *
  * Dragging up and dragging down make the same area: the band has no direction,
@@ -70,7 +106,9 @@ export function stripSelectBand(input: StripSelectInput): StripSelectBand {
   const currentY = clamp(finite(input.currentY), 0, stageHeight);
   const travel = Math.abs(currentY - startY);
 
-  const maxPx = Math.max(0, finite(input.maxHeightPt) * zoom);
+  const minHeightPt = Math.max(0, finite(input.minHeightPt));
+  const maxHeightPt = Math.max(minHeightPt, finite(input.maxHeightPt));
+  const maxPx = Math.max(0, maxHeightPt * zoom);
   const height = Math.min(travel, maxPx, stageHeight);
   // Downward: the press is the top edge. Upward: it is the bottom one. Either
   // way the press is the fixed end, and a stage edge can still cut the area.
@@ -82,7 +120,7 @@ export function stripSelectBand(input: StripSelectInput): StripSelectBand {
   return {
     top,
     height,
-    heightPt: clamp(height / zoom, finite(input.minHeightPt), finite(input.maxHeightPt)),
+    heightPt: clamp(height / zoom, minHeightPt, maxHeightPt),
     chosen: travel >= MIN_SELECT_PX,
   };
 }

@@ -17,6 +17,7 @@
  * Every call here is a no-op outside Tauri, so the plain `vite` web build can
  * import this module and render the same components without a bridge.
  */
+import { invoke } from "@tauri-apps/api/core";
 import { emit, emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { WebviewWindow, getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { NotesWindowRect } from "./notesWindowGeometry";
@@ -145,6 +146,31 @@ export const ViewerEvent = {
   /** Put a pin on the reading line and ring it: `ShowAnnotationRequest`. */
   ShowAnnotation: "viewer:show-annotation",
 } as const;
+
+/**
+ * Rust → main: a detached PDF viewer window is being dragged by its top bar.
+ *
+ * The coordinates are in the main window's CSS viewport pixels so the tab bar
+ * can hit-test directly against its own DOM rects without another round trip.
+ */
+export const WindowDockEvent = {
+  /** Cursor moved while dragging a detached viewer window past the drag threshold. */
+  Move: "window-dock:move",
+  /** Primary mouse button released after dragging a detached viewer window. */
+  Drop: "window-dock:drop",
+  /** The tracked drag ended without a drop (e.g. the dragged window closed). */
+  Cancel: "window-dock:cancel",
+} as const;
+
+export type WindowDockPayload = {
+  sourceLabel: string;
+  documentId: number | null;
+  filePath: string;
+  documentName: string;
+  clientX: number;
+  clientY: number;
+  moved: boolean;
+};
 
 /**
  * The part of a saved strip a reading band stands on.
@@ -475,6 +501,85 @@ export function parseShowAnnotationRequest(value: unknown): ShowAnnotationReques
   const annotation = parseAnnotationSpot(request.annotation);
   if (!annotation) return null;
   return { filePath: request.filePath, annotation };
+}
+
+/** Parse a `window-dock:*` payload emitted by the Rust drag watcher. */
+export function parseWindowDockPayload(value: unknown): WindowDockPayload | null {
+  if (!value || typeof value !== "object") return null;
+  const candidate = value as Partial<WindowDockPayload>;
+  if (typeof candidate.sourceLabel !== "string" || candidate.sourceLabel.length === 0) return null;
+  if (typeof candidate.filePath !== "string" || candidate.filePath.length === 0) return null;
+  if (typeof candidate.documentName !== "string") return null;
+  if (typeof candidate.clientX !== "number" || !Number.isFinite(candidate.clientX)) return null;
+  if (typeof candidate.clientY !== "number" || !Number.isFinite(candidate.clientY)) return null;
+  if (typeof candidate.moved !== "boolean") return null;
+  const documentId = candidate.documentId ?? null;
+  if (documentId !== null && !isPositiveInteger(documentId)) return null;
+  return {
+    sourceLabel: candidate.sourceLabel,
+    documentId,
+    filePath: candidate.filePath,
+    documentName: candidate.documentName,
+    clientX: candidate.clientX,
+    clientY: candidate.clientY,
+    moved: candidate.moved,
+  };
+}
+
+/**
+ * Start a native window drag that also reports cursor position relative to the
+ * main window so dropping on the main window's PDF tab bar docks the document.
+ */
+export async function startDockableWindowDrag(document: {
+  documentId: number | null;
+  filePath: string;
+  documentName: string;
+}): Promise<void> {
+  if (!isTauri()) return;
+  await invoke("start_dockable_window_drag", { document });
+}
+
+/**
+ * Collapse (make transparent) or restore a dragged subwindow while it hovers
+ * inside the main window's PDF tab bar, without breaking the OS drag loop.
+ */
+export async function setDockDragCollapsed(label: string, collapsed: boolean): Promise<void> {
+  if (!isTauri()) return;
+  await invoke("set_dock_drag_collapsed", { label, collapsed }).catch((cause) => console.error(cause));
+}
+
+/** Close another webview window by its label, if it is still open. */
+export async function closeWindowByLabel(label: string): Promise<void> {
+  if (!isTauri()) return;
+  const win = await WebviewWindow.getByLabel(label);
+  if (!win) return;
+  await win.close().catch((cause) => console.error(cause));
+}
+
+/** Bring this window to the front. */
+export async function focusCurrentWindow(): Promise<void> {
+  if (!isTauri()) return;
+  await getCurrentWebviewWindow().setFocus().catch((cause) => console.error(cause));
+}
+
+/** Convert a CSS viewport point in this window to logical screen coordinates. */
+export async function clientToScreenPoint(client: {
+  x: number;
+  y: number;
+}): Promise<{ x: number; y: number } | null> {
+  if (!isTauri()) return null;
+  try {
+    const win = getCurrentWebviewWindow();
+    const [pos, scale] = await Promise.all([win.innerPosition(), win.scaleFactor()]);
+    const origin = pos.toLogical(scale);
+    return {
+      x: Math.round(origin.x + client.x),
+      y: Math.round(origin.y + client.y),
+    };
+  } catch (cause) {
+    console.error(cause);
+    return null;
+  }
 }
 
 function isPositiveInteger(value: unknown): value is number {
@@ -1051,6 +1156,8 @@ export async function openDocumentViewerWindow(request: {
   filePath: string;
   /** Shown in the OS window list, which is how two of these are told apart. */
   documentName: string;
+  /** Optional logical screen coordinates where a dragged tab was released. */
+  dropPoint?: { x: number; y: number };
 }): Promise<void> {
   if (!isTauri()) return;
 
@@ -1066,7 +1173,8 @@ export async function openDocumentViewerWindow(request: {
   const query = new URLSearchParams({ view: "viewer", document: request.filePath });
 
   // A reader who opens several documents gets a cascade, so each new window is
-  // reachable instead of landing exactly on the last one.
+  // reachable instead of landing exactly on the last one. When a tab was dragged
+  // out of the strip, place the new window's titlebar under the drop point.
   const open = (await WebviewWindow.getAll()).filter((win) =>
     win.label.startsWith(DOCUMENT_VIEWER_PREFIX),
   ).length;
@@ -1074,11 +1182,19 @@ export async function openDocumentViewerWindow(request: {
     width: window.screen?.availWidth || 1440,
     height: window.screen?.availHeight || 900,
   };
-  const frame = cascadedOrigin(
-    open,
-    Math.min(APP_WINDOW_WIDTH, Math.round(screen.width * 0.82)),
-    Math.min(APP_WINDOW_HEIGHT, Math.round(screen.height * 0.9)),
-  );
+  const width = Math.min(APP_WINDOW_WIDTH, Math.round(screen.width * 0.82));
+  const height = Math.min(APP_WINDOW_HEIGHT, Math.round(screen.height * 0.9));
+  const frame =
+    request.dropPoint &&
+    Number.isFinite(request.dropPoint.x) &&
+    Number.isFinite(request.dropPoint.y)
+      ? {
+          width,
+          height,
+          x: Math.round(request.dropPoint.x - width / 2),
+          y: Math.round(request.dropPoint.y - 18),
+        }
+      : cascadedOrigin(open, width, height);
 
   await createNotesWindow(label, {
     url: `index.html?${query.toString()}`,

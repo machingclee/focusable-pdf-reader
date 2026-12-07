@@ -49,6 +49,7 @@ import { MessageSquareText } from "lucide-react";
 import { annotationApi } from "../../store/api/annotationApi";
 import { annotationReferenceIdOf, annotationReferenceIsBlock } from "../../annotationReference";
 import { NoteImage } from "../../markdown/NoteImage";
+import { NoteLink } from "../../markdown/NoteLink";
 import { useNoteScope } from "../noteScope";
 import type { HastNode } from "../../markdown/toc";
 
@@ -66,7 +67,7 @@ const CHIP_CHARS = 90;
  */
 const WRITING_REMARK_PLUGINS = [remarkGfm, remarkMath];
 const WRITING_REHYPE_PLUGINS = [rehypeKatex];
-const WRITING_COMPONENTS = { img: NoteImage } as unknown as Components;
+const WRITING_COMPONENTS = { img: NoteImage, a: NoteLink } as unknown as Components;
 
 /**
  * The component `react-markdown` renders `<annotation-ref>` with.
@@ -95,6 +96,10 @@ export function AnnotationReference({ id, block }: { id: number; block: boolean 
   const reveal = scope.revealAnnotation;
   const open = useCallback(
     (event?: ReactMouseEvent) => {
+      if (event?.target instanceof Element) {
+        const control = event.target.closest("a, button, input, select, textarea");
+        if (control && control !== event.currentTarget) return;
+      }
       event?.stopPropagation();
       if (!annotation) return;
       reveal?.(annotation);

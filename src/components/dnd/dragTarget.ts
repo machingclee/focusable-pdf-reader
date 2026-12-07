@@ -12,6 +12,8 @@
  *  - a picture in the note: dragging it resizes the picture, and that gesture
  *    has to win over picking the card up;
  *  - a nested note: dragging it resizes the note, the same way a picture does;
+ *  - a link in the note: pressing it opens the link in the default browser
+ *    rather than picking the card up;
  *  - the fold control on the preview: that press shows or hides the writing.
  *
  * The drag-vs-click line is drawn by the sensors instead: a press has to travel
@@ -20,6 +22,7 @@
  * line's double-click (edit it), including a card that has no note yet.
  */
 const KEEPS_THE_POINTER = [
+  "a",
   "input",
   "textarea",
   "select",

@@ -46,7 +46,6 @@ import rehypeKatex from "rehype-katex";
 import rehypeRaw from "rehype-raw";
 import * as monaco from "monaco-editor";
 import { Check, Copy, ListTree } from "lucide-react";
-import { isExternalHref, openExternalLink } from "./links";
 import { extractHeadingsFromMd, fenceText, rehypeHeadingIds, type HastNode, type Heading } from "./toc";
 import type { MonacoEditor } from "./monaco";
 import { rehypeNoteReferences } from "../noteReference";
@@ -580,26 +579,10 @@ export function MarkdownPreviewer({
   // an element.
   const markdownComponents = useMemo<Components>(
     () => ({
-      // The nested note a `[note:<id>]` reference becomes. A module constant, so
-      // it costs this memo nothing and reads the same as in a note card.
+      // The nested note a `[note:<id>]` reference becomes, plus the shared
+      // picture and external-link renderers. A module constant, so it costs
+      // this memo nothing and reads the same as in a note card.
       ...noteRefComponents,
-      a: ({ href, children, ...rest }) => {
-        const external = isExternalHref(href);
-        return (
-          <a
-            {...withoutNode(rest)}
-            href={href}
-            onClick={(event) => {
-              if (!external) return;
-              event.preventDefault();
-              event.stopPropagation();
-              void openExternalLink(href as string).catch(console.error);
-            }}
-          >
-            {children}
-          </a>
-        );
-      },
       p: ({ children, node, ...rest }) => {
         const nodeChildren = (node as HastNode | undefined)?.children ?? [];
         // A paragraph that contains nothing but an image would otherwise get

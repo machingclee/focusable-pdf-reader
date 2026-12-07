@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import pdfTabsReducer, {
   pdfPlaceRemembered,
   tabClosed,
+  tabDetached,
   tabForgotten,
+  tabInsertedAt,
   tabLabelsSynced,
   tabsOpened,
   tabsReordered,
@@ -118,5 +120,57 @@ describe("pdf tabs", () => {
 
     const forgotten = pdfTabsReducer(renamed, tabForgotten(1));
     expect(forgotten.places["/library/renamed.pdf"]).toBeUndefined();
+  });
+
+  test("detaching removes the tab without adding to closedIds and keeps its scroll place", () => {
+    const place = { page: 8, fracY: 0.5, fracX: 0 };
+    const start = pdfTabsReducer(
+      { ...opened(tab(1), tab(2), tab(3)), activeId: 2 },
+      pdfPlaceRemembered({ path: "/library/2.pdf", place }),
+    );
+    const detached = pdfTabsReducer(start, tabDetached(2));
+    expect(detached.tabs.map((entry) => entry.documentId)).toEqual([1, 3]);
+    expect(detached.activeId).toBe(3);
+    expect(detached.closedIds).toEqual([]);
+    expect(detached.places["/library/2.pdf"]).toEqual(place);
+
+    // Detaching a background tab leaves the active document untouched.
+    const background = pdfTabsReducer(detached, tabDetached(1));
+    expect(background.tabs.map((entry) => entry.documentId)).toEqual([3]);
+    expect(background.activeId).toBe(3);
+    expect(background.closedIds).toEqual([]);
+  });
+
+  test("inserting a docked tab puts it at the requested slot and clears closedIds", () => {
+    const start = pdfTabsReducer(opened(tab(1), tab(2), tab(3)), tabClosed(2));
+    expect(start.tabs.map((entry) => entry.documentId)).toEqual([1, 3]);
+    expect(start.closedIds).toEqual([2]);
+
+    const middle = pdfTabsReducer(start, tabInsertedAt({ tab: tab(2, "two"), index: 1 }));
+    expect(middle.tabs.map((entry) => entry.documentId)).toEqual([1, 2, 3]);
+    expect(middle.activeId).toBe(2);
+    expect(middle.closedIds).toEqual([]);
+
+    const front = pdfTabsReducer(middle, tabInsertedAt({ tab: tab(4, "four"), index: -5 }));
+    expect(front.tabs.map((entry) => entry.documentId)).toEqual([4, 1, 2, 3]);
+    expect(front.activeId).toBe(4);
+
+    const end = pdfTabsReducer(front, tabInsertedAt({ tab: tab(5, "five"), index: 99 }));
+    expect(end.tabs.map((entry) => entry.documentId)).toEqual([4, 1, 2, 3, 5]);
+    expect(end.activeId).toBe(5);
+  });
+
+  test("inserting a document that is already a tab moves it to the target gap without duplicating", () => {
+    const start = opened(tab(1), tab(2), tab(3));
+
+    // Move first tab into the gap between 2 and 3 (visual index 2 -> lands at index 1).
+    const movedRight = pdfTabsReducer(start, tabInsertedAt({ tab: tab(1), index: 2 }));
+    expect(movedRight.tabs.map((entry) => entry.documentId)).toEqual([2, 1, 3]);
+    expect(movedRight.activeId).toBe(1);
+
+    // Move last tab into the gap before 1 (visual index 1 -> lands at index 1).
+    const movedLeft = pdfTabsReducer(movedRight, tabInsertedAt({ tab: tab(3), index: 1 }));
+    expect(movedLeft.tabs.map((entry) => entry.documentId)).toEqual([2, 3, 1]);
+    expect(movedLeft.activeId).toBe(3);
   });
 });

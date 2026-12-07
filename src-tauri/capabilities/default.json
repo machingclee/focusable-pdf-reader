@@ -28,6 +28,7 @@
     "allow-clipboard-image",
     "allow-write-and-open-html",
     "allow-take-opened-files",
+    "allow-window-dock",
     "opener:default",
     {
       "identifier": "opener:allow-open-url",
