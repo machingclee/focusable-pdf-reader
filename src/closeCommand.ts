@@ -33,18 +33,20 @@
 import type { AppTab } from "./components/TitleBar";
 
 /** Which layer a ⌘W press takes away. */
-export type CloseCommandLayer = "note-dialog" | "pdf-tab" | "window";
+export type CloseCommandLayer = "note-dialog" | "pdf-tab" | "library-tab" | "window";
 
 /** What the rule below needs: the window, and what is open in it. */
 export type CloseCommandFacts = {
-  /** The view on screen. The tab strip belongs to the PDF view. */
+  /** The view on screen. */
   view: AppTab;
   /** Opened on one passage, or on a document alone: the window is the document. */
   isWindowOfItsOwn: boolean;
   /** A PDF is on screen. */
   pdfOpen: boolean;
-  /** The tab the strip marks as active, or null when the document has none. */
+  /** The tab the PDF strip marks as active, or null when the document has none. */
   activeTabId: number | null;
+  /** The tab the Library strip marks as active, or null when none is open. */
+  activeLibraryTabId?: number | null;
   /** A markdown popup is mounted, whether or not it still has the caret. */
   noteDialogOpen: boolean;
 };
@@ -55,9 +57,13 @@ export function closedByCommandW({
   isWindowOfItsOwn,
   pdfOpen,
   activeTabId,
+  activeLibraryTabId = null,
   noteDialogOpen,
 }: CloseCommandFacts): CloseCommandLayer {
   if (noteDialogOpen) return "note-dialog";
-  if (view !== "pdf" || isWindowOfItsOwn) return "window";
+  if (isWindowOfItsOwn) return "window";
+  if (view === "library") {
+    return activeLibraryTabId !== null ? "library-tab" : "window";
+  }
   return activeTabId !== null || pdfOpen ? "pdf-tab" : "window";
 }

@@ -43,6 +43,10 @@ export type ViewerRequest = {
    * one of the two at most: a passage is either a band of a page or a point on it.
    */
   annotationId: number | null;
+  /** Initial top-level view when opened from a detached Library tab (`"library"`). */
+  initialView?: "library";
+  /** Document id of the detached Library tab, when present. */
+  documentId?: number;
 };
 
 /**
@@ -73,7 +77,17 @@ export function parseViewerRequest(
   const annotationId = parsePassageId(rawAnnotation);
   if (noteId === false || annotationId === false) return null;
 
-  return { filePath, noteId, annotationId };
+  const rawTab = params.get("tab");
+  if (rawTab !== null && rawTab !== "pdf" && rawTab !== "library") return null;
+
+  const rawDocumentId = params.get("documentId");
+  const documentId = parsePassageId(rawDocumentId);
+  if (documentId === false) return null;
+
+  const request: ViewerRequest = { filePath, noteId, annotationId };
+  if (rawTab === "library") request.initialView = "library";
+  if (documentId !== null) request.documentId = documentId;
+  return request;
 }
 
 /**

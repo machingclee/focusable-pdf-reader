@@ -23,7 +23,7 @@ export function seedViewerStore(store: Store): void {
   store.dispatch(recentsRestored(prefs.recents));
   store.dispatch(
     viewerInitialized({
-      view: "pdf",
+      view: request?.initialView ?? "pdf",
       // A window opened on one passage starts in single page mode with the rail
       // folded: the passage is the band on that one page, and the rail's job —
       // getting somewhere else — is the one thing that window is not for.

@@ -9,6 +9,8 @@ import { BoundedContext, DomainEvent, Payload } from "@machingclee/express-cqrs"
   notesDocumentsWidth: "number | null",
   openedPdfDocumentIds: "number[]",
   activeOpenedPdfDocumentId: "number | null",
+  libraryPdfDocumentIds: "number[]",
+  activeLibraryPdfDocumentId: "number | null",
 })
 export class AppStateUpdatedEvent extends DomainEvent {
   constructor(
@@ -17,6 +19,8 @@ export class AppStateUpdatedEvent extends DomainEvent {
     readonly notesDocumentsWidth: number | null,
     readonly openedPdfDocumentIds: number[],
     readonly activeOpenedPdfDocumentId: number | null,
+    readonly libraryPdfDocumentIds: number[] = [],
+    readonly activeLibraryPdfDocumentId: number | null = null,
   ) {
     super();
   }

@@ -49,6 +49,7 @@ export type PdfDocumentsPanelProps = {
   preferredDocumentId?: number | null;
   onOpenDocument: (document: PdfDocumentListItem) => void;
   onOpenDocumentInNewWindow?: (document: PdfDocumentListItem) => void;
+  onOpenDocumentInLibrary?: (document: PdfDocumentListItem) => void;
   onDocumentDeleted?: (document: PdfDocumentListItem) => void;
   onStatus?: (message: string) => void;
 };
@@ -67,6 +68,7 @@ export function PdfDocumentsPanel({
   preferredDocumentId,
   onOpenDocument,
   onOpenDocumentInNewWindow,
+  onOpenDocumentInLibrary,
   onDocumentDeleted,
   onStatus,
 }: PdfDocumentsPanelProps) {
@@ -111,6 +113,7 @@ export function PdfDocumentsPanel({
         preferredDocumentId={preferredDocumentId}
         onOpenDocument={onOpenDocument}
         onOpenDocumentInNewWindow={onOpenDocumentInNewWindow}
+        onOpenDocumentInLibrary={onOpenDocumentInLibrary}
         onDocumentDeleted={onDocumentDeleted}
         onStatus={onStatus}
         // A press on the page closes the drawer (see `onDismiss`).

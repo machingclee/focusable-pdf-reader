@@ -4,7 +4,9 @@
  * Open PDF opens that document as a tab in the PDF view. A document already
  * open is shown, not opened a second time. Open PDF in new window opens it
  * beside this one, in a viewer of its own, leaving what is already on screen
- * exactly where it is. Rename closes the menu and the row replaces its name with
+ * exactly where it is. Open PDF in library switches to the Library tab and
+ * selects that document there, when the menu is opened from the PDF view's
+ * documents overlay. Rename closes the menu and the row replaces its name with
  * the field. Edit tags opens the assignment popover. Copy tags and Paste tags
  * move a tag set from one document to another: a paste is an overwrite, so the
  * item says which document it would take the tags from. Delete takes two clicks,
@@ -38,6 +40,11 @@ export type DocumentContextMenuProps = {
    * rather than disappearing.
    */
   onOpenInNewWindow?: () => void;
+  /**
+   * Switch to the Library tab and select this document there, or undefined when
+   * the reader is already on the Library tab and the item is omitted.
+   */
+  onOpenInLibrary?: () => void;
   onRename: () => void;
   /** Open the tag assignment popover for this row. */
   onTags: () => void;
@@ -58,6 +65,7 @@ export function DocumentContextMenu({
   pasteSource,
   onOpen,
   onOpenInNewWindow,
+  onOpenInLibrary,
   onRename,
   onTags,
   onCopyTags,
@@ -87,6 +95,17 @@ export function DocumentContextMenu({
       >
         Open PDF in new window
       </button>
+      {onOpenInLibrary && (
+        <button
+          type="button"
+          className="strip-menu-item"
+          role="menuitem"
+          title="Switch to the Library tab and select this PDF."
+          onClick={onOpenInLibrary}
+        >
+          Open PDF in library
+        </button>
+      )}
       <ContextMenuSeparator />
       <button type="button" className="strip-menu-item" role="menuitem" onClick={onRename}>
         Rename

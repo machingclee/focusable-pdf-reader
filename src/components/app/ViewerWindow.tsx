@@ -172,6 +172,7 @@ import {
   MIN_STRIP,
   annotationToolArmed,
   annotationToolToggled,
+  documentsPanelOpened,
   focusModeChanged,
   highlightBrushChanged,
   highlightModeSet,
@@ -195,6 +196,19 @@ import {
   tabLabelsSynced,
   tabsOpened,
 } from "../../store/slices/pdfTabsSlice";
+import {
+  libraryTabActivated,
+  libraryTabClosed,
+  libraryTabDetached,
+  libraryTabForgotten,
+  libraryTabInsertedAt,
+  libraryTabLabelsSynced,
+  libraryTabsOpened,
+  libraryTabsRestored,
+  selectActiveLibraryTab,
+  selectActiveLibraryTabId,
+  selectClosedLibraryIds,
+} from "../../store/slices/libraryTabsSlice";
 import { store } from "../../store/store";
 import {
   activePdfScrollBand,
@@ -209,6 +223,7 @@ import {
 import { parseViewerRequest } from "../../viewerRequest";
 import {
   DOCUMENT_VIEWER_PREFIX,
+  LIBRARY_VIEWER_PREFIX,
   ViewerEvent,
   clientToScreenPoint,
   closeFocusedWindow,
@@ -299,6 +314,7 @@ export function ViewerWindow() {
     }
   }, []);
   const tabBarRef = useRef<HTMLDivElement | null>(null);
+  const libraryTabBarRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const focusOverlayRef = useRef<HTMLDivElement>(null);
@@ -539,6 +555,8 @@ export function ViewerWindow() {
   const pendingDockInsertIndexRef = useRef<number | null>(null);
   /** Guards against double-detaching the same tab while its new window is opening. */
   const detachingTabIdsRef = useRef(new Set<number>());
+  /** Guards against double-detaching the same Library tab while its new window is opening. */
+  const detachingLibraryTabIdsRef = useRef(new Set<number>());
 
   /**
    * A library open becomes a tab, and the first document of the batch is the
@@ -911,10 +929,18 @@ export function ViewerWindow() {
   );
   const { data: appState } = appStateApi.endpoints.getAppState.useQuery();
   const [updateAppState] = appStateApi.endpoints.updateAppState.useMutation();
+  const activeLibraryTabId = useAppSelector(selectActiveLibraryTabId);
+  const activeLibraryTab = useAppSelector(selectActiveLibraryTab);
   /** Last open-tab list + active selection persisted to `app_state_opened_pdf`. */
   const persistedOpenedStateRef = useRef<{ ids: number[]; activeId: number | null } | null>(null);
   /** Launch restore runs at most once per window, when `GET /app-state` first answers. */
   const openedPdfsRestoredRef = useRef(false);
+  /** Last Library tab list + active selection persisted to `app_state_library_pdf`. */
+  const persistedLibraryStateRef = useRef<{ ids: number[]; activeId: number | null } | null>(null);
+  /** Launch restore of `app_state_library_pdf` runs at most once per window. */
+  const libraryPdfsRestoredRef = useRef(false);
+  /** Detached Library window seeds its initial tab once. */
+  const detachedLibrarySeededRef = useRef(false);
 
   /** Write the left-to-right open tab order and active tab into `app_state_opened_pdf`. */
   const persistOpenedTabs = useCallback(
@@ -939,6 +965,53 @@ export function ViewerWindow() {
     [isViewerWindow, updateAppState],
   );
   persistOpenedTabsRef.current = persistOpenedTabs;
+
+  /** Write the left-to-right Library tab order and active tab into `app_state_library_pdf`. */
+  const persistLibraryTabs = useCallback(
+    (ids: number[], activeId: number | null) => {
+      if (isViewerWindow) return;
+      const resolvedActiveId = activeId !== null && ids.includes(activeId) ? activeId : (ids[0] ?? null);
+      const previous = persistedLibraryStateRef.current;
+      if (
+        previous &&
+        previous.activeId === resolvedActiveId &&
+        previous.ids.length === ids.length &&
+        previous.ids.every((id, index) => id === ids[index])
+      ) {
+        return;
+      }
+      persistedLibraryStateRef.current = { ids, activeId: resolvedActiveId };
+      void updateAppState({
+        library_pdf_document_ids: ids,
+        active_library_pdf_document_id: resolvedActiveId,
+      });
+    },
+    [isViewerWindow, updateAppState],
+  );
+
+  // On app launch, restore the remembered Library view PDF tabs in their saved
+  // left-to-right order and restore the last active selection.
+  useEffect(() => {
+    if (isViewerWindow || libraryPdfsRestoredRef.current || !appState) return;
+    libraryPdfsRestoredRef.current = true;
+    const saved = appState.library_pdfs ?? [];
+    const savedIds = saved.map((entry) => entry.pdf_document_id);
+    const savedActiveId =
+      saved.find((entry) => entry.is_active)?.pdf_document_id ??
+      savedIds[0] ??
+      null;
+    persistedLibraryStateRef.current = { ids: savedIds, activeId: savedActiveId };
+    if (saved.length === 0) return;
+    // Leave any Library tab the user already opened before `GET /app-state` resolved.
+    if (store.getState().libraryTabs.tabs.length > 0) return;
+    const restoredTabs = saved.map((entry) => ({
+      documentId: entry.pdf_document.id,
+      path: entry.pdf_document.file_path,
+      name: entry.pdf_document.name,
+    }));
+    dispatch(libraryTabsRestored({ tabs: restoredTabs, activeId: savedActiveId }));
+    if (savedActiveId !== null) setLibraryRevealDocumentId(savedActiveId);
+  }, [appState, dispatch, isViewerWindow]);
 
   // On app launch, restore the remembered open PDFs in their saved left-to-right
   // tab order and select/load the previously active document by default.
@@ -986,16 +1059,50 @@ export function ViewerWindow() {
    * refreshes the cards.
    */
   const { data: savedDocuments } = pdfDocumentApi.endpoints.listDocuments.useQuery(undefined, {
-    skip: !openPath,
+    skip:
+      !openPath &&
+      view !== "library" &&
+      activeLibraryTabId === null &&
+      viewerRequest?.initialView !== "library",
   });
-  // A rename in the library should reach the tab and open session that already show that document.
+  // A detached Library window opens directly in Library view on the dragged PDF:
+  // seed its Library tab and reveal that document as soon as its id is known.
+  useEffect(() => {
+    if (detachedLibrarySeededRef.current) return;
+    if (viewerRequest?.initialView !== "library") return;
+    const matched = savedDocuments?.find(
+      (document) =>
+        (viewerRequest.documentId != null && document.id === viewerRequest.documentId) ||
+        document.file_path === viewerRequest.filePath,
+    );
+    const resolvedId = matched?.id ?? viewerRequest.documentId ?? null;
+    if (resolvedId === null) return;
+    detachedLibrarySeededRef.current = true;
+    dispatch(
+      libraryTabsRestored({
+        tabs: [
+          {
+            documentId: resolvedId,
+            path: matched?.file_path ?? viewerRequest.filePath,
+            name: matched?.name ?? fileNameFromPath(viewerRequest.filePath),
+          },
+        ],
+        activeId: resolvedId,
+      }),
+    );
+    setLibraryRevealDocumentId(resolvedId);
+  }, [dispatch, savedDocuments, viewerRequest]);
+
+  // A rename in the library should reach the PDF tabs, Library tabs, and open session.
   useEffect(() => {
     if (!savedDocuments) return;
-    dispatch(tabLabelsSynced(savedDocuments.map((document) => ({
+    const synced = savedDocuments.map((document) => ({
       documentId: document.id,
       path: document.file_path,
       name: document.name,
-    }))));
+    }));
+    dispatch(tabLabelsSynced(synced));
+    dispatch(libraryTabLabelsSynced(synced));
     syncOpenNames(new Map(savedDocuments.map((document) => [document.file_path, document.name])));
   }, [dispatch, savedDocuments, syncOpenNames]);
   const openDocumentId = useMemo(
@@ -1781,6 +1888,8 @@ export function ViewerWindow() {
    */
   const [libraryMounted, setLibraryMounted] = useState(view === "library");
   if (view === "library" && !libraryMounted) setLibraryMounted(true);
+  /** Document id to select and reveal in the Library tab after "Open PDF in library". */
+  const [libraryRevealDocumentId, setLibraryRevealDocumentId] = useState<number | null>(null);
   /**
    * The documents overlay, mounted on its first opening and kept after that.
    *
@@ -1855,7 +1964,10 @@ export function ViewerWindow() {
 
   // The window is named after the open document, wherever names are shown.
   useDocumentTitle({
-    sourceName: activeName ?? pdf?.sourceName ?? null,
+    sourceName:
+      view === "library" && (isViewerWindow || !pdf)
+        ? (activeLibraryTab?.name ?? activeName ?? pdf?.sourceName ?? null)
+        : (activeName ?? pdf?.sourceName ?? null),
     appTitle: APP_TITLE,
     isWindowOfItsOwn: isReferenceViewer,
   });
@@ -2728,8 +2840,154 @@ export function ViewerWindow() {
     [activateOpenPath, dispatch, openDocRef, openViaLibrary, persistOpenedTabs],
   );
 
+  /**
+   * Single-clicking a PDF in the Library selects it and pops it up as a tab
+   * (or focuses its existing tab without duplicating), persisting to `app_state_library_pdf`.
+   */
+  const selectLibraryDocument = useCallback(
+    (document: PdfDocumentListItem) => {
+      dispatch(
+        libraryTabsOpened([
+          {
+            documentId: document.id,
+            path: document.file_path,
+            name: document.name,
+          },
+        ]),
+      );
+      const { tabs, activeId } = store.getState().libraryTabs;
+      persistLibraryTabs(tabs.map((tab) => tab.documentId), activeId);
+    },
+    [dispatch, persistLibraryTabs],
+  );
+
+  /** Selecting a Library tab also selects and reveals that PDF in the Library view. */
+  const selectLibraryTab = useCallback(
+    (documentId: number) => {
+      const chosen = store.getState().libraryTabs.tabs.find((tab) => tab.documentId === documentId);
+      if (!chosen) return;
+      dispatch(libraryTabActivated(documentId));
+      setLibraryRevealDocumentId(documentId);
+      const { tabs, activeId } = store.getState().libraryTabs;
+      persistLibraryTabs(tabs.map((tab) => tab.documentId), activeId);
+    },
+    [dispatch, persistLibraryTabs],
+  );
+
+  /** Close a Library tab, advancing selection to its neighbour (or empty when last). */
+  const closeLibraryTab = useCallback(
+    (documentId: number) => {
+      const wasActive = store.getState().libraryTabs.activeId === documentId;
+      dispatch(libraryTabClosed(documentId));
+      const { tabs, activeId } = store.getState().libraryTabs;
+      persistLibraryTabs(tabs.map((tab) => tab.documentId), activeId);
+      if (wasActive && activeId !== null) {
+        setLibraryRevealDocumentId(activeId);
+      }
+    },
+    [dispatch, persistLibraryTabs],
+  );
+
+  /**
+   * Tear a Library tab out into a new window whose default view is Library view
+   * opened directly on that PDF.
+   */
+  const detachLibraryTab = useCallback(
+    (documentId: number, clientPoint: { x: number; y: number }) => {
+      if (detachingLibraryTabIdsRef.current.has(documentId)) return;
+      const tab = store.getState().libraryTabs.tabs.find((entry) => entry.documentId === documentId);
+      if (!tab) return;
+      detachingLibraryTabIdsRef.current.add(documentId);
+      void (async () => {
+        try {
+          const dropPoint = await clientToScreenPoint(clientPoint);
+          await openDocumentViewerWindow({
+            documentId: tab.documentId,
+            filePath: tab.path,
+            documentName: tab.name,
+            initialView: "library",
+            ...(dropPoint ? { dropPoint } : {}),
+          });
+        } catch (cause) {
+          console.error(cause);
+          setSavedToast("Could not open the document's library window.");
+          return;
+        } finally {
+          detachingLibraryTabIdsRef.current.delete(documentId);
+        }
+        const wasActive = store.getState().libraryTabs.activeId === documentId;
+        dispatch(libraryTabDetached(documentId));
+        const { tabs, activeId } = store.getState().libraryTabs;
+        persistLibraryTabs(tabs.map((entry) => entry.documentId), activeId);
+        if (wasActive && activeId !== null) {
+          setLibraryRevealDocumentId(activeId);
+        }
+      })();
+    },
+    [dispatch, persistLibraryTabs, setSavedToast],
+  );
+
+  /**
+   * Accept a detached window dropped onto the main window's Library tab bar:
+   * close the dragged window and insert/select its PDF in Library view at `insertIndex`.
+   */
+  const dockWindowLibraryPdf = useCallback(
+    (payload: WindowDockPayload, insertIndex: number) => {
+      const closeSourceAndFocus = () => {
+        void closeWindowByLabel(payload.sourceLabel);
+        void focusCurrentWindow();
+      };
+      const commitInsert = (documentId: number, path: string, name: string) => {
+        const currentTabs = store.getState().libraryTabs.tabs;
+        const existingIndex = currentTabs.findIndex((tab) => tab.documentId === documentId);
+        const gapIndex =
+          existingIndex >= 0 && existingIndex < insertIndex ? insertIndex + 1 : insertIndex;
+        dispatch(
+          libraryTabInsertedAt({
+            tab: { documentId, path, name },
+            index: gapIndex,
+          }),
+        );
+        const { tabs, activeId } = store.getState().libraryTabs;
+        persistLibraryTabs(tabs.map((tab) => tab.documentId), activeId);
+        setLibraryRevealDocumentId(documentId);
+        closeSourceAndFocus();
+      };
+
+      if (payload.documentId !== null) {
+        commitInsert(payload.documentId, payload.filePath, payload.documentName);
+        return;
+      }
+
+      void (async () => {
+        try {
+          const documents = await dispatch(pdfDocumentApi.endpoints.listDocuments.initiate()).unwrap();
+          const matched = documents.find((entry) => entry.file_path === payload.filePath);
+          if (matched) {
+            commitInsert(matched.id, matched.file_path, matched.name);
+            return;
+          }
+        } catch (cause) {
+          console.error(cause);
+        }
+        closeSourceAndFocus();
+      })();
+    },
+    [dispatch, persistLibraryTabs],
+  );
+
   /** Resolve the document this detached viewer window holds, for top-bar drag docking. */
   const getDockableDocument = useCallback(() => {
+    if (view === "library") {
+      const activeLibTab = selectActiveLibraryTab(store.getState());
+      if (activeLibTab) {
+        return {
+          documentId: activeLibTab.documentId,
+          filePath: activeLibTab.path,
+          documentName: activeLibTab.name,
+        };
+      }
+    }
     const activeTab = selectActivePdfTab(store.getState());
     if (activeTab) {
       return {
@@ -2740,32 +2998,71 @@ export function ViewerWindow() {
     }
     const filePath = openPathRef.current ?? viewerRequest?.filePath ?? null;
     if (!filePath) return null;
-    let documentId = openDocumentIdRef.current;
+    let documentId = openDocumentIdRef.current ?? viewerRequest?.documentId ?? null;
     if (documentId === null) {
       const label = currentLabel();
       if (label.startsWith(DOCUMENT_VIEWER_PREFIX)) {
         const parsed = Number.parseInt(label.slice(DOCUMENT_VIEWER_PREFIX.length), 10);
         if (Number.isSafeInteger(parsed) && parsed >= 1) documentId = parsed;
+      } else if (label.startsWith(LIBRARY_VIEWER_PREFIX)) {
+        const parsed = Number.parseInt(label.slice(LIBRARY_VIEWER_PREFIX.length), 10);
+        if (Number.isSafeInteger(parsed) && parsed >= 1) documentId = parsed;
       }
     }
-    const documentName = pdfRef.current?.sourceName ?? fileNameFromPath(filePath);
+    const documentName =
+      activeLibraryTab?.name ?? pdfRef.current?.sourceName ?? fileNameFromPath(filePath);
     return { documentId, filePath, documentName };
-  }, [pdfRef, viewerRequest]);
+  }, [activeLibraryTab, pdfRef, view, viewerRequest]);
 
   const tabDockPreview = useWindowTabDock({
     isViewerWindow,
     view,
     tabBarRef,
+    libraryTabBarRef,
     getOpenDocument: getDockableDocument,
     onDockDrop: dockWindowPdf,
+    onDockLibraryDrop: dockWindowLibraryPdf,
   });
 
   /**
    * ⌘⇧T. The closed ids are a stack: the last one closed is the one opened.
-   * A document the library no longer has is dropped, and the reader is told,
-   * rather than left pressing the chord against an id that can never return.
+   * Works in both PDF view (reopens closed PDF tab) and Library view (reopens closed Library tab).
    */
   const reopenClosedTab = useCallback(() => {
+    if (view === "library") {
+      const closedIds = selectClosedLibraryIds(store.getState());
+      const id = closedIds[closedIds.length - 1];
+      if (id == null) return;
+      void (async () => {
+        let documents: PdfDocumentListItem[];
+        try {
+          documents = await dispatch(pdfDocumentApi.endpoints.listDocuments.initiate()).unwrap();
+        } catch {
+          setSavedToast("Could not reopen that document.");
+          return;
+        }
+        const document = documents.find((entry) => entry.id === id);
+        if (!document) {
+          dispatch(libraryTabForgotten(id));
+          setSavedToast("That document is no longer available.");
+          return;
+        }
+        dispatch(
+          libraryTabsOpened([
+            {
+              documentId: document.id,
+              path: document.file_path,
+              name: document.name,
+            },
+          ]),
+        );
+        const { tabs, activeId } = store.getState().libraryTabs;
+        persistLibraryTabs(tabs.map((tab) => tab.documentId), activeId);
+        setLibraryRevealDocumentId(document.id);
+      })();
+      return;
+    }
+
     const closedIds = selectClosedPdfIds(store.getState());
     const id = closedIds[closedIds.length - 1];
     if (id == null) return;
@@ -2795,7 +3092,7 @@ export function ViewerWindow() {
       }
       await openViaLibrary(document.file_path, document.name);
     })();
-  }, [dispatch, openViaLibrary, persistOpenedTabs, setSavedToast]);
+  }, [dispatch, openDocRef, openViaLibrary, persistLibraryTabs, persistOpenedTabs, setSavedToast, view]);
 
   /** Close this window — the traffic light by another route. */
   const closeAppWindow = useCallback(() => {
@@ -2808,19 +3105,18 @@ export function ViewerWindow() {
   /**
    * ⌘W: put away the thing in front.
    *
-   * `closeCommand.ts` holds the order — the markdown popup, then the PDF tab on
-   * screen, then the window — so this only applies the answer. The popup declines
-   * the press rather than taking it, because the popup answers ⌘W itself and has
-   * writing nobody has saved; every other answer is the viewer's, and claiming the
-   * key is what keeps a bare ⌘W from reaching the page or a menu.
+   * `closeCommand.ts` holds the order — the markdown popup, then the active tab
+   * in the current view (PDF tab or Library tab), then the window.
    */
   const closeOnCommandW = useCallback((): boolean => {
     const activeTabId = store.getState().pdfTabs.activeId;
+    const activeLibId = store.getState().libraryTabs.activeId;
     const layer = closedByCommandW({
       view,
       isWindowOfItsOwn: isViewerWindow,
       pdfOpen: pdfRef.current !== null,
       activeTabId,
+      activeLibraryTabId: activeLibId,
       noteDialogOpen: Boolean(document.querySelector(".note-backdrop")),
     });
     if (layer === "note-dialog") return false;
@@ -2829,11 +3125,13 @@ export function ViewerWindow() {
       // document in front, and closing it is the same removal without the row.
       if (activeTabId !== null) closePdfTab(activeTabId);
       else closePdf();
+    } else if (layer === "library-tab") {
+      if (activeLibId !== null) closeLibraryTab(activeLibId);
     } else {
       closeAppWindow();
     }
     return true;
-  }, [closeAppWindow, closePdf, closePdfTab, isViewerWindow, view]);
+  }, [closeAppWindow, closeLibraryTab, closePdf, closePdfTab, isViewerWindow, view]);
 
   /**
    * The keyboard: every key the viewer answers, in one order. The map itself is
@@ -4040,6 +4338,7 @@ export function ViewerWindow() {
   const onDocumentDeleted = useCallback(
     async (document: PdfDocumentListItem) => {
       dispatch(tabForgotten(document.id));
+      dispatch(libraryTabForgotten(document.id));
       if (persistedOpenedStateRef.current) {
         const nextIds = persistedOpenedStateRef.current.ids.filter((id) => id !== document.id);
         const nextActive =
@@ -4047,6 +4346,14 @@ export function ViewerWindow() {
             ? null
             : persistedOpenedStateRef.current.activeId;
         persistedOpenedStateRef.current = { ids: nextIds, activeId: nextActive };
+      }
+      if (persistedLibraryStateRef.current) {
+        const nextIds = persistedLibraryStateRef.current.ids.filter((id) => id !== document.id);
+        const nextActive =
+          persistedLibraryStateRef.current.activeId === document.id
+            ? null
+            : persistedLibraryStateRef.current.activeId;
+        persistedLibraryStateRef.current = { ids: nextIds, activeId: nextActive };
       }
       const remaining = pdfDocumentApi.endpoints.listDocuments.select()(store.getState()).data ?? [];
       const next = deletedOpenDocument(openDocRef.current?.path, document.file_path, remaining);
@@ -4146,6 +4453,23 @@ export function ViewerWindow() {
       setSavedToast("Could not open the document's window.");
     }
   }, []);
+
+  /**
+   * The PDF view's documents overlay asked to inspect this document in the Library tab.
+   *
+   * Putting the overlay away keeps it from still standing over the page when the
+   * reader switches back, and passing the document's id lets the Library select
+   * that row, open its folder and display its strips beside it.
+   */
+  const openDocumentInLibrary = useCallback(
+    (document: PdfDocumentListItem) => {
+      dispatch(documentsPanelOpened(false));
+      selectLibraryDocument(document);
+      setLibraryRevealDocumentId(document.id);
+      switchView("library");
+    },
+    [dispatch, selectLibraryDocument, switchView],
+  );
 
   /**
    * The Library's strips pane asked to show a note.
@@ -4580,7 +4904,11 @@ export function ViewerWindow() {
         {/* Stands in for the native title bar we hide in tauri.conf.json: it is
           what makes the window draggable, and what shows the open document. */}
         <TitleBar
-          title={activeName ?? pdf?.sourceName ?? APP_TITLE}
+          title={
+            view === "library" && (isViewerWindow || !pdf)
+              ? (activeLibraryTab?.name ?? activeName ?? pdf?.sourceName ?? APP_TITLE)
+              : (activeName ?? pdf?.sourceName ?? APP_TITLE)
+          }
           tab={view}
           onTabChange={switchView}
         />
@@ -4609,7 +4937,7 @@ export function ViewerWindow() {
               onClose={closePdfTab}
               onReorder={(orderedIds) => persistOpenedTabs(orderedIds, store.getState().pdfTabs.activeId)}
               onDetach={isTauri() ? detachPdfTab : undefined}
-              dockPreview={tabDockPreview}
+              dockPreview={tabDockPreview.pdf}
             />
 
             <div className="workspace">
@@ -4623,6 +4951,7 @@ export function ViewerWindow() {
                   onOpenDocumentInNewWindow={
                     isTauri() ? (document) => void openDocumentInNewWindow(document) : undefined
                   }
+                  onOpenDocumentInLibrary={openDocumentInLibrary}
                   onDocumentDeleted={(document) => void onDocumentDeleted(document)}
                   onStatus={setSavedToast}
                 />
@@ -4844,6 +5173,16 @@ export function ViewerWindow() {
               visible={view === "library"}
               eventLogOpen={eventLogOpen}
               onToggleEventLog={toggleEventLog}
+              tabBarRef={libraryTabBarRef}
+              onSelectTab={selectLibraryTab}
+              onCloseTab={closeLibraryTab}
+              onReorderTabs={(orderedIds) =>
+                persistLibraryTabs(orderedIds, store.getState().libraryTabs.activeId)
+              }
+              onDetachTab={isTauri() ? detachLibraryTab : undefined}
+              dockPreview={tabDockPreview.library}
+              selectedDocumentId={activeLibraryTabId}
+              onSelectDocument={selectLibraryDocument}
               onOpenDocument={(document) => void openDocumentFromNotes(document)}
               onOpenDocumentInNewWindow={
                 isTauri() ? (document) => void openDocumentInNewWindow(document) : undefined
@@ -4853,6 +5192,8 @@ export function ViewerWindow() {
               onRevealAnnotation={revealReferencedAnnotationFromLibrary}
               onDocumentDeleted={(document) => void onDocumentDeleted(document)}
               onStatus={setSavedToast}
+              revealDocumentId={view === "library" ? libraryRevealDocumentId : null}
+              onRevealDocumentHandled={() => setLibraryRevealDocumentId(null)}
               // The request is made where a strip is saved, which is the PDF view,
               // and answered by the column there. Both hosts stay mounted now, so
               // the hidden one has to be kept out of it: the tab on screen is the

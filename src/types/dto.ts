@@ -338,6 +338,8 @@ export type AppState = {
   notes_documents_width: number | null;
   /** Opened PDF tabs from left to right (`ordering`: 0..n-1). */
   opened_pdfs: AppStateOpenedPdf[];
+  /** Library view PDF tabs from left to right (`ordering`: 0..n-1). */
+  library_pdfs: AppStateOpenedPdf[];
   updated_at: number;
 };
 
@@ -348,4 +350,6 @@ export type UpdateAppStateInput = {
   notes_documents_width?: number;
   opened_pdf_document_ids?: number[];
   active_opened_pdf_document_id?: number | null;
+  library_pdf_document_ids?: number[];
+  active_library_pdf_document_id?: number | null;
 };

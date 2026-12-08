@@ -54,4 +54,12 @@ describe("what one ⌘W press closes", () => {
     expect(closedByCommandW(facts({ activeTabId: 3 }))).toBe("pdf-tab");
     expect(closedByCommandW(facts({ activeTabId: null, pdfOpen: false }))).toBe("window");
   });
+
+  test("closes the active Library tab when in Library view, and the window once none remain", () => {
+    expect(closedByCommandW(facts({ view: "library", activeLibraryTabId: 7 }))).toBe("library-tab");
+    expect(closedByCommandW(facts({ view: "library", activeLibraryTabId: null }))).toBe("window");
+    expect(
+      closedByCommandW(facts({ view: "library", activeLibraryTabId: 7, isWindowOfItsOwn: true })),
+    ).toBe("window");
+  });
 });

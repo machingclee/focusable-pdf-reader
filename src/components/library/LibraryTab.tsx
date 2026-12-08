@@ -1,21 +1,17 @@
 /**
  * The Library tab: the app's own two columns — the saved documents with their
- * notes, and the strips of the one that is open — behind a chrome row of their
- * own.
+ * notes, and the strips of the one that is open — behind a chrome row and tab
+ * strip of their own.
  *
  * The tab stays mounted once opened and is hidden while the PDF view is on
  * screen, the way the PDF view is kept under this one: browsing is a place, and
  * a tab switch that threw that place away would be a tab switch the reader has to
  * make twice. `visible` is what says whether the tab is the one drawn.
- *
- * The row is `LibraryToolbar`'s; this tab only says which build is running, so
- * the row's backend tools (the flow diagram and the event log) are shown in a
- * development build and left out of a packaged one. Everything else is
- * `LibraryView`'s own: the viewer's callbacks pass through untouched
- * (`LibraryViewProps` is the contract) rather than being restated here.
  */
+import type { RefObject } from "react";
 import { LibraryView, type LibraryViewProps } from "../LibraryView";
 import { LibraryToolbar } from "./LibraryToolbar";
+import { PdfTabBar, type PdfTabDockPreview } from "../tabs/PdfTabBar";
 import { useAppSelector } from "../../store/hooks";
 import { selectError } from "../../store/slices/documentSlice";
 
@@ -32,20 +28,42 @@ export type LibraryTabProps = {
   visible: boolean;
   eventLogOpen: boolean;
   onToggleEventLog: () => void;
+  /** Tab bar handlers mirroring the PDF view's tab strip. */
+  tabBarRef?: RefObject<HTMLDivElement | null>;
+  onSelectTab: (documentId: number) => void;
+  onCloseTab: (documentId: number) => void;
+  onReorderTabs?: (orderedIds: number[]) => void;
+  onDetachTab?: (documentId: number, clientPoint: { x: number; y: number }) => void;
+  dockPreview?: PdfTabDockPreview | null;
 } & Pick<
   LibraryViewProps,
   | "onOpenDocument"
+  | "onSelectDocument"
+  | "selectedDocumentId"
   | "onOpenDocumentInNewWindow"
   | "onOpenStrip"
   | "onRevealNote"
   | "onRevealAnnotation"
   | "onDocumentDeleted"
   | "onStatus"
+  | "revealDocumentId"
+  | "onRevealDocumentHandled"
   | "pendingEditId"
   | "onPendingEditHandled"
 >;
 
-export function LibraryTab({ visible, eventLogOpen, onToggleEventLog, ...view }: LibraryTabProps) {
+export function LibraryTab({
+  visible,
+  eventLogOpen,
+  onToggleEventLog,
+  tabBarRef,
+  onSelectTab,
+  onCloseTab,
+  onReorderTabs,
+  onDetachTab,
+  dockPreview = null,
+  ...view
+}: LibraryTabProps) {
   // The window's error line is the tab's own business: nothing above it needs to
   // know about it.
   const error = useAppSelector(selectError);
@@ -56,6 +74,17 @@ export function LibraryTab({ visible, eventLogOpen, onToggleEventLog, ...view }:
         eventLogOpen={eventLogOpen}
         onToggleEventLog={onToggleEventLog}
         error={error}
+      />
+      <PdfTabBar
+        scope="library"
+        minTabs={1}
+        ariaLabel="Library PDFs"
+        barRef={tabBarRef}
+        onSelect={onSelectTab}
+        onClose={onCloseTab}
+        onReorder={onReorderTabs}
+        onDetach={onDetachTab}
+        dockPreview={dockPreview}
       />
       <LibraryView {...view} visible={visible} />
     </div>

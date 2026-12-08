@@ -25,7 +25,7 @@ appStateRouter.get(
   },
 );
 
-/** Patch one or more fields of the settings row (including opened_pdf_document_ids). */
+/** Patch one or more fields of the settings row (including opened_pdf_document_ids and library_pdf_document_ids). */
 appStateRouter.patch(
   "/",
   {
@@ -35,7 +35,7 @@ appStateRouter.patch(
     tags: ["app-state"],
     responses: {
       400: { description: "Invalid body", schema: ErrorResponse },
-      404: { description: "No such document in opened_pdf_document_ids", schema: ErrorResponse },
+      404: { description: "No such document in opened_pdf_document_ids or library_pdf_document_ids", schema: ErrorResponse },
     },
   },
   async (req, res) => {

@@ -76,6 +76,7 @@ export const REFERENCE_VIEWER_PREFIX = "viewer-note-";
  * window the way File → Open in New Window does.
  */
 export const DOCUMENT_VIEWER_PREFIX = "viewer-doc-";
+export const LIBRARY_VIEWER_PREFIX = "viewer-library-";
 
 export const NotesEvent = {
   /** notes → main: the window mounted (or reloaded); please send the context. */
@@ -1158,10 +1159,14 @@ export async function openDocumentViewerWindow(request: {
   documentName: string;
   /** Optional logical screen coordinates where a dragged tab was released. */
   dropPoint?: { x: number; y: number };
+  /** Initial top-level view (`"pdf"` by default, or `"library"` for a torn-off Library tab). */
+  initialView?: "pdf" | "library";
 }): Promise<void> {
   if (!isTauri()) return;
 
-  const label = `${DOCUMENT_VIEWER_PREFIX}${request.documentId}`;
+  const isLibrary = request.initialView === "library";
+  const prefix = isLibrary ? LIBRARY_VIEWER_PREFIX : DOCUMENT_VIEWER_PREFIX;
+  const label = `${prefix}${request.documentId}`;
   const existing = await WebviewWindow.getByLabel(label);
   if (existing) {
     await existing.setFocus();
@@ -1171,12 +1176,18 @@ export async function openDocumentViewerWindow(request: {
   // No `note` in the query string: this window is about the document, which is
   // what `parseViewerRequest` reads as "nothing to park".
   const query = new URLSearchParams({ view: "viewer", document: request.filePath });
+  if (isLibrary) {
+    query.set("tab", "library");
+    query.set("documentId", String(request.documentId));
+  }
 
   // A reader who opens several documents gets a cascade, so each new window is
   // reachable instead of landing exactly on the last one. When a tab was dragged
   // out of the strip, place the new window's titlebar under the drop point.
-  const open = (await WebviewWindow.getAll()).filter((win) =>
-    win.label.startsWith(DOCUMENT_VIEWER_PREFIX),
+  const open = (await WebviewWindow.getAll()).filter(
+    (win) =>
+      win.label.startsWith(DOCUMENT_VIEWER_PREFIX) ||
+      win.label.startsWith(LIBRARY_VIEWER_PREFIX),
   ).length;
   const screen = {
     width: window.screen?.availWidth || 1440,

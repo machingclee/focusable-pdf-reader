@@ -87,7 +87,9 @@ export function useReferenceViewer({
   const annotationPlaced = useRef(false);
 
   useEffect(() => {
-    if (!request || openStarted.current) return;
+    // A window torn out from a Library tab starts in Library view with that
+    // document selected; do not force-parse its PDF pages on launch.
+    if (!request || request.initialView === "library" || openStarted.current) return;
     openStarted.current = true;
     void (async () => {
       if (await openDocument(request.filePath)) setDocumentReady(true);

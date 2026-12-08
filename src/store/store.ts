@@ -3,6 +3,7 @@ import appSlice from "./slices/appSlice";
 import viewerSlice from "./slices/viewerSlice";
 import documentSlice from "./slices/documentSlice";
 import pdfTabsSlice from "./slices/pdfTabsSlice";
+import libraryTabsSlice from "./slices/libraryTabsSlice";
 import panelsSlice from "./slices/panelsSlice";
 import searchSlice from "./slices/searchSlice";
 import { baseApi } from "./api/baseApi";
@@ -29,6 +30,7 @@ export const store = configureStore({
     viewer: viewerSlice,
     document: documentSlice,
     pdfTabs: pdfTabsSlice,
+    libraryTabs: libraryTabsSlice,
     panels: panelsSlice,
     search: searchSlice,
     [baseApi.reducerPath]: baseApi.reducer,

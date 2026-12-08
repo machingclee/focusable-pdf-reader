@@ -36,6 +36,10 @@ import {
   StripContextMenu,
   type StripContextMenuProps,
 } from "../src/components/StripContextMenu";
+import {
+  DocumentContextMenu,
+  type DocumentContextMenuProps,
+} from "../src/components/DocumentContextMenu";
 import { RemarkLayer } from "../src/components/stage/RemarkLayer";
 import type { Note } from "../src/types/dto";
 
@@ -377,5 +381,55 @@ describe("StripContextMenu", () => {
     expect(offered.indexOf("Copy as PNG")).toBeLessThan(offered.indexOf("Edit with preview"));
     expect(offered.indexOf("Copy as PNG")).toBeLessThan(offered.indexOf("Delete note"));
     expect(offered.at(-1)).toBe("Delete note");
+  });
+});
+
+describe("DocumentContextMenu", () => {
+  function entries(overrides: Partial<DocumentContextMenuProps> = {}): string[] {
+    const menu = DocumentContextMenu({
+      x: 10,
+      y: 20,
+      name: "paper.pdf",
+      stripCount: 2,
+      tagCount: 1,
+      pasteSource: null,
+      onOpen: () => { },
+      onOpenInNewWindow: () => { },
+      onRename: () => { },
+      onTags: () => { },
+      onCopyTags: () => { },
+      onPasteTags: () => { },
+      onDelete: () => { },
+      onClose: () => { },
+      ...overrides,
+    });
+    return Children.toArray(menu.props.children).map((item) => {
+      if (typeof item === "string") return item;
+      const element = item as ReactElement<{ children?: ReactNode; label?: string }>;
+      if (element.type === ContextMenuSeparator) return "|";
+      return String(element.props.children ?? element.props.label ?? "");
+    });
+  }
+
+  test("offers Open PDF in library immediately below Open PDF in new window when provided", () => {
+    const offered = entries({ onOpenInLibrary: () => { } });
+    expect(offered.slice(0, 5)).toEqual([
+      "paper.pdf",
+      "Open PDF",
+      "Open PDF in new window",
+      "Open PDF in library",
+      "|",
+    ]);
+  });
+
+  test("omits Open PDF in library when the host is already the Library tab", () => {
+    const offered = entries();
+    expect(offered).not.toContain("Open PDF in library");
+    expect(offered.slice(0, 4)).toEqual([
+      "paper.pdf",
+      "Open PDF",
+      "Open PDF in new window",
+      "|",
+    ]);
   });
 });

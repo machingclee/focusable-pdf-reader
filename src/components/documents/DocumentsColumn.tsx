@@ -92,12 +92,37 @@ export type DocumentsColumnProps = {
   /** Make this document the PDF on screen. */
   onOpenDocument: (document: PdfDocumentListItem) => void;
   /**
+   * Single-click selection of a document row in the column.
+   *
+   * Used by the Library view so selecting a PDF also opens/focuses its Library tab.
+   */
+  onSelectDocument?: (document: PdfDocumentListItem) => void;
+  /**
+   * Controlled selected document id when the host owns selection (e.g. Library tabs).
+   * When omitted (`undefined`), the column manages selection locally.
+   */
+  selectedDocumentId?: number | null;
+  /**
    * Open this document in a viewer window of its own, beside this one.
    *
    * Left out where there is no second window to open (the plain web build), so
    * the menu item can say why instead of doing nothing.
    */
   onOpenDocumentInNewWindow?: (document: PdfDocumentListItem) => void;
+  /**
+   * Show this document in the Library tab, with its strips beside it.
+   *
+   * Passed by the PDF view's documents overlay; omitted on the Library tab
+   * itself, where the reader is already there.
+   */
+  onOpenDocumentInLibrary?: (document: PdfDocumentListItem) => void;
+  /**
+   * A document the host asked to select and bring into view (for example after
+   * choosing "Open PDF in library" from the PDF view's documents overlay).
+   * Cleared via `onRevealDocumentHandled` once applied.
+   */
+  revealDocumentId?: number | null;
+  onRevealDocumentHandled?: () => void;
   /** The row is gone. The viewer resolves its path and closes the PDF when the file is gone. */
   onDocumentDeleted?: (document: PdfDocumentListItem) => void;
   /** Page-level status line, for backend errors and confirmations. */
@@ -161,7 +186,12 @@ export type DocumentsColumnProps = {
 export const DocumentsColumn = forwardRef<HTMLElement, DocumentsColumnProps>(function DocumentsColumn({
   visible,
   onOpenDocument,
+  onSelectDocument,
+  selectedDocumentId,
   onOpenDocumentInNewWindow,
+  onOpenDocumentInLibrary,
+  revealDocumentId = null,
+  onRevealDocumentHandled,
   onDocumentDeleted,
   onStatus,
   width,
@@ -174,7 +204,8 @@ export const DocumentsColumn = forwardRef<HTMLElement, DocumentsColumnProps>(fun
 }, ref) {
   const { openPicker } = useViewerCommands();
   const { data: allDocuments = [], isLoading, isError, error } = pdfDocumentApi.endpoints.listDocuments.useQuery();
-  const { data: documentFolders = [] } = pdfDocumentFolderApi.endpoints.listPdfDocumentFolders.useQuery();
+  const { data: documentFolders = [], isLoading: foldersLoading } =
+    pdfDocumentFolderApi.endpoints.listPdfDocumentFolders.useQuery();
   const [reorderDocuments] = pdfDocumentApi.endpoints.reorderDocuments.useMutation();
   const [renameDocument] = pdfDocumentApi.endpoints.renameDocument.useMutation();
   const [deleteDocument] = pdfDocumentApi.endpoints.deleteDocument.useMutation();
@@ -186,7 +217,9 @@ export const DocumentsColumn = forwardRef<HTMLElement, DocumentsColumnProps>(fun
   const [assignDocuments] = pdfDocumentFolderApi.endpoints.assignPdfDocumentsToFolder.useMutation();
   const [removeDocuments] = pdfDocumentFolderApi.endpoints.removePdfDocumentsFromFolder.useMutation();
   const [reorderMembers] = pdfDocumentFolderApi.endpoints.reorderPdfDocumentFolderMembers.useMutation();
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(() => revealDocumentId ?? null);
+  /** The row a reveal request asked to scroll into view once its folder is open. */
+  const [pendingScrollId, setPendingScrollId] = useState<number | null>(null);
   /** The row whose menu is open, and where the pointer was. */
   const [menu, setMenu] = useState<{ document: PdfDocumentListItem; x: number; y: number } | null>(null);
   /** The row whose name has been replaced by the rename field. */
@@ -269,11 +302,13 @@ export const DocumentsColumn = forwardRef<HTMLElement, DocumentsColumnProps>(fun
     setFilterTagId((id) => pruneMissingTag(id, allTags));
   }, [allTags]);
 
-  // The row a click marked, or — on the Library — the first, so the notes
-  // beside the column are never an empty pane while the library has rows.
+  // The row a click marked, or — on an uncontrolled Library — the first, so the
+  // notes beside the column are never an empty pane while the library has rows.
+  // When `selectedDocumentId` is provided (Library tabs), the host owns selection.
+  const effectiveSelectedId = selectedDocumentId !== undefined ? selectedDocumentId : selectedId;
   const selectedDocument =
-    documents.find((document) => document.id === selectedId) ??
-    (selectFirst ? documents[0] : undefined) ??
+    documents.find((document) => document.id === effectiveSelectedId) ??
+    (selectedDocumentId === undefined && selectFirst ? documents[0] : undefined) ??
     null;
 
   // The PDF on screen is the row to mark, and a different PDF is a different row.
@@ -282,6 +317,60 @@ export const DocumentsColumn = forwardRef<HTMLElement, DocumentsColumnProps>(fun
     if (preferredDocumentId == null) return;
     setSelectedId(preferredDocumentId);
   }, [preferredDocumentId]);
+
+  // A reveal request (such as "Open PDF in library" from the PDF view's overlay)
+  // selects the document, clears the tag filter only when it hides that row, opens
+  // a folder holding it, and queues a scroll so the row is on screen.
+  useEffect(() => {
+    if (!visible || revealDocumentId == null) return;
+    if (isLoading || foldersLoading) return;
+    const document = documents.find((candidate) => candidate.id === revealDocumentId);
+    if (!document) {
+      onRevealDocumentHandled?.();
+      return;
+    }
+    setSelectedId(document.id);
+    setFilterTagId((current) =>
+      current === null || document.tags.some((tag) => tag.id === current) ? current : null,
+    );
+    setOpenFolders((current) => {
+      const folders = documentFolders.filter((entry) => entry.pdf_document_ids.includes(document.id));
+      if (folders.length === 0) {
+        if (current.has("ungrouped")) return current;
+        const next = new Set(current);
+        next.add("ungrouped");
+        return next;
+      }
+      if (folders.some((folder) => current.has(folder.id))) return current;
+      const next = new Set(current);
+      next.add(folders[0].id);
+      return next;
+    });
+    setPendingScrollId(document.id);
+    onRevealDocumentHandled?.();
+  }, [
+    visible,
+    revealDocumentId,
+    isLoading,
+    foldersLoading,
+    documents,
+    documentFolders,
+    onRevealDocumentHandled,
+  ]);
+
+  // Scroll the revealed row into view once its folder has opened and the list has
+  // laid out, before the browser paints.
+  useLayoutEffect(() => {
+    if (!visible || pendingScrollId == null) return;
+    const scroller = docScrollRef.current;
+    if (!scroller) return;
+    const row = scroller.querySelector<HTMLElement>(`[data-document-id="${pendingScrollId}"]`);
+    if (row) {
+      row.scrollIntoView?.({ block: "nearest" });
+      listScrollTop.current = scroller.scrollTop;
+    }
+    setPendingScrollId(null);
+  }, [visible, pendingScrollId, openFolders, filterTagId]);
 
   const errorMessage = isError ? (apiErrorMessage(error) ?? "Could not load documents.") : null;
   // The chip that names the filter. A tag that is gone has no chip and, as the
@@ -969,7 +1058,10 @@ export const DocumentsColumn = forwardRef<HTMLElement, DocumentsColumnProps>(fun
                     type="button"
                     className={`notes-doc${active ? " is-active" : ""}`}
                     data-document-id={document.id}
-                    onClick={() => setSelectedId(document.id)}
+                    onClick={() => {
+                      setSelectedId(document.id);
+                      onSelectDocument?.(document);
+                    }}
                     onContextMenu={(event) => openDocumentMenu(event, document)}
                     aria-pressed={active}
                     onDoubleClick={() => {
@@ -1030,6 +1122,15 @@ export const DocumentsColumn = forwardRef<HTMLElement, DocumentsColumnProps>(fun
                   const document = menu.document;
                   setMenu(null);
                   onOpenDocumentInNewWindow(document);
+                }
+              : undefined
+          }
+          onOpenInLibrary={
+            onOpenDocumentInLibrary
+              ? () => {
+                  const document = menu.document;
+                  setMenu(null);
+                  onOpenDocumentInLibrary(document);
                 }
               : undefined
           }

@@ -1,6 +1,6 @@
 /**
- * Coordinates dragging a detached PDF viewer window's top bar back onto the
- * main application window's PDF tab bar.
+ * Coordinates dragging a detached viewer window's top bar back onto the main
+ * application window's active tab bar (either PDF view or Library view).
  *
  * - **In a detached viewer window** (`isViewerWindow` and not `"main"`):
  *   intercepts single-click mousedowns on `data-tauri-drag-region` surfaces in
@@ -8,11 +8,11 @@
  *   `startDockableWindowDrag`, which runs the native OS window drag while
  *   streaming cursor coordinates relative to `"main"`.
  * - **In `"main"`**: listens for `window-dock:move`, `window-dock:drop` and
- *   `window-dock:cancel`, hit-tests the cursor against `.pdf-tabs` (or the
- *   virtual tab strip directly below `.toolbar` when fewer than 2 tabs are
- *   open), collapses the dragged subwindow into a sortable tab in `PdfTabBar`
- *   while hovered (restoring the full window if dragged back out), and invokes
- *   `onDockDrop` on release over the tab strip.
+ *   `window-dock:cancel`, hit-tests the cursor against the active view's
+ *   `.pdf-tabs` (or the virtual tab strip directly below `.toolbar` when the
+ *   bar is hidden), collapses the dragged subwindow into a sortable tab in
+ *   `PdfTabBar` while hovered (restoring the full window if dragged back out),
+ *   and invokes `onDockDrop` / `onDockLibraryDrop` on release over the strip.
  */
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -46,16 +46,20 @@ export type DockableDocumentInfo = {
 };
 
 export type WindowTabDockOptions = {
-  /** Whether this window is a detached viewer subwindow (`viewer-doc-*` / `viewer-note-*`). */
+  /** Whether this window is a detached viewer subwindow (`viewer-doc-*` / `viewer-library-*` / `viewer-note-*`). */
   isViewerWindow: boolean;
   /** Active top-level view in this window (`"pdf"` or `"library"`). */
   view: AppTab;
-  /** Ref to `.pdf-tabs` when mounted. */
+  /** Ref to the PDF view's `.pdf-tabs` when mounted. */
   tabBarRef: RefObject<HTMLDivElement | null>;
+  /** Ref to the Library view's `.pdf-tabs` when mounted. */
+  libraryTabBarRef: RefObject<HTMLDivElement | null>;
   /** Returns the document currently open in this window, if any. */
   getOpenDocument: () => DockableDocumentInfo | null;
-  /** Called in `"main"` when a detached PDF window is released over the tab bar. */
+  /** Called in `"main"` when a detached window is released over the PDF tab bar. */
   onDockDrop: (payload: WindowDockPayload, insertIndex: number) => void;
+  /** Called in `"main"` when a detached window is released over the Library tab bar. */
+  onDockLibraryDrop: (payload: WindowDockPayload, insertIndex: number) => void;
 };
 
 type ResolvedDockHit = {
@@ -64,8 +68,13 @@ type ResolvedDockHit = {
   overlayWidth: number;
 };
 
-function measureBarRect(tabBar: HTMLDivElement | null): TabBarRect | null {
-  const barDomRect = tabBar?.getBoundingClientRect();
+function measureBarRect(
+  activeView: AppTab,
+  tabBar: HTMLDivElement | null,
+  libraryTabBar: HTMLDivElement | null,
+): TabBarRect | null {
+  const activeBar = activeView === "library" ? libraryTabBar : tabBar;
+  const barDomRect = activeBar?.getBoundingClientRect();
   if (barDomRect && barDomRect.width > 0 && barDomRect.height > 0) {
     return {
       left: barDomRect.left,
@@ -74,7 +83,8 @@ function measureBarRect(tabBar: HTMLDivElement | null): TabBarRect | null {
       bottom: barDomRect.bottom,
     };
   }
-  const toolbar = document.querySelector<HTMLElement>(".pdf-view .toolbar");
+  const toolbarSelector = activeView === "library" ? ".library .toolbar" : ".pdf-view .toolbar";
+  const toolbar = document.querySelector<HTMLElement>(toolbarSelector);
   const toolbarDomRect = toolbar?.getBoundingClientRect();
   if (!toolbarDomRect || toolbarDomRect.width <= 0 || toolbarDomRect.height <= 0) return null;
   return virtualTabBarRect({
@@ -86,17 +96,22 @@ function measureBarRect(tabBar: HTMLDivElement | null): TabBarRect | null {
 }
 
 function measureDockHit(
+  activeView: AppTab,
   payload: WindowDockPayload,
   tabBar: HTMLDivElement | null,
+  libraryTabBar: HTMLDivElement | null,
   currentlyCollapsed: boolean,
 ): ResolvedDockHit | null {
-  const barRect = measureBarRect(tabBar);
+  const barRect = measureBarRect(activeView, tabBar, libraryTabBar);
   if (!barRect) return null;
   if (!isPointInCollapsedTabZone({ x: payload.clientX, y: payload.clientY }, barRect, currentlyCollapsed)) {
     return null;
   }
 
-  const tabs = store.getState().pdfTabs.tabs;
+  const tabs =
+    activeView === "library"
+      ? store.getState().libraryTabs.tabs
+      : store.getState().pdfTabs.tabs;
   const otherCount =
     payload.documentId !== null
       ? tabs.filter((tab) => tab.documentId !== payload.documentId).length
@@ -116,20 +131,30 @@ export function useWindowTabDock({
   isViewerWindow,
   view,
   tabBarRef,
+  libraryTabBarRef,
   getOpenDocument,
   onDockDrop,
-}: WindowTabDockOptions): PdfTabDockPreview | null {
-  const [dockPreview, setDockPreview] = useState<PdfTabDockPreview | null>(null);
+  onDockLibraryDrop,
+}: WindowTabDockOptions): {
+  pdf: PdfTabDockPreview | null;
+  library: PdfTabDockPreview | null;
+} {
+  const [dockPreview, setDockPreview] = useState<{
+    target: AppTab;
+    preview: PdfTabDockPreview;
+  } | null>(null);
   const viewRef = useRef(view);
   viewRef.current = view;
   const getOpenDocumentRef = useRef(getOpenDocument);
   getOpenDocumentRef.current = getOpenDocument;
   const onDockDropRef = useRef(onDockDrop);
   onDockDropRef.current = onDockDrop;
+  const onDockLibraryDropRef = useRef(onDockLibraryDrop);
+  onDockLibraryDropRef.current = onDockLibraryDrop;
   /** Label of the dragged subwindow currently collapsed to alpha 0, if any. */
   const collapsedSourceRef = useRef<string | null>(null);
 
-  // Source side: detached PDF viewer window starts a tracked native drag on top-bar mousedown.
+  // Source side: detached viewer window starts a tracked native drag on top-bar mousedown.
   useEffect(() => {
     if (!isTauri() || !isViewerWindow || currentLabel() === MAIN_LABEL) return;
 
@@ -155,7 +180,7 @@ export function useWindowTabDock({
   }, [isViewerWindow]);
 
   // Target side: main window collapses the dragged subwindow into a sortable tab on hover
-  // and commits the dock on drop.
+  // and commits the dock on drop into whichever view's tab bar is visible.
   useEffect(() => {
     if (!isTauri() || currentLabel() !== MAIN_LABEL) return;
 
@@ -169,13 +194,20 @@ export function useWindowTabDock({
 
     const unlistenMove = subscribe<unknown>(WindowDockEvent.Move, (raw) => {
       const payload = parseWindowDockPayload(raw);
-      if (!payload || !payload.moved || viewRef.current !== "pdf") {
+      const activeView = viewRef.current;
+      if (!payload || !payload.moved || (activeView !== "pdf" && activeView !== "library")) {
         syncCollapsed(null);
         setDockPreview(null);
         return;
       }
       const alreadyCollapsed = collapsedSourceRef.current === payload.sourceLabel;
-      const hit = measureDockHit(payload, tabBarRef.current, alreadyCollapsed);
+      const hit = measureDockHit(
+        activeView,
+        payload,
+        tabBarRef.current,
+        libraryTabBarRef.current,
+        alreadyCollapsed,
+      );
       if (!hit) {
         syncCollapsed(null);
         setDockPreview(null);
@@ -184,18 +216,22 @@ export function useWindowTabDock({
       syncCollapsed(payload.sourceLabel);
       setDockPreview((current) =>
         current &&
-        current.documentId === payload.documentId &&
-        current.documentName === payload.documentName &&
-        current.insertIndex === hit.insertIndex &&
-        Math.abs(current.overlayLeft - hit.overlayLeft) < 0.5 &&
-        Math.abs(current.overlayWidth - hit.overlayWidth) < 0.5
+        current.target === activeView &&
+        current.preview.documentId === payload.documentId &&
+        current.preview.documentName === payload.documentName &&
+        current.preview.insertIndex === hit.insertIndex &&
+        Math.abs(current.preview.overlayLeft - hit.overlayLeft) < 0.5 &&
+        Math.abs(current.preview.overlayWidth - hit.overlayWidth) < 0.5
           ? current
           : {
-              documentId: payload.documentId,
-              documentName: payload.documentName,
-              insertIndex: hit.insertIndex,
-              overlayLeft: hit.overlayLeft,
-              overlayWidth: hit.overlayWidth,
+              target: activeView,
+              preview: {
+                documentId: payload.documentId,
+                documentName: payload.documentName,
+                insertIndex: hit.insertIndex,
+                overlayLeft: hit.overlayLeft,
+                overlayWidth: hit.overlayWidth,
+              },
             },
       );
     });
@@ -207,22 +243,33 @@ export function useWindowTabDock({
 
     const unlistenDrop = subscribe<unknown>(WindowDockEvent.Drop, (raw) => {
       const payload = parseWindowDockPayload(raw);
+      const activeView = viewRef.current;
       const wasCollapsed = payload !== null && collapsedSourceRef.current === payload.sourceLabel;
       setDockPreview(null);
 
-      if (!payload || !payload.moved || viewRef.current !== "pdf") {
+      if (!payload || !payload.moved || (activeView !== "pdf" && activeView !== "library")) {
         syncCollapsed(null);
         return;
       }
-      const hit = measureDockHit(payload, tabBarRef.current, wasCollapsed);
+      const hit = measureDockHit(
+        activeView,
+        payload,
+        tabBarRef.current,
+        libraryTabBarRef.current,
+        wasCollapsed,
+      );
       if (!hit) {
         syncCollapsed(null);
         return;
       }
-      // Keep the subwindow invisible while `onDockDrop` closes it so it never
+      // Keep the subwindow invisible while the dock handler closes it so it never
       // flashes back over the main window on release.
       collapsedSourceRef.current = null;
-      onDockDropRef.current(payload, hit.insertIndex);
+      if (activeView === "library") {
+        onDockLibraryDropRef.current(payload, hit.insertIndex);
+      } else {
+        onDockDropRef.current(payload, hit.insertIndex);
+      }
     });
 
     return () => {
@@ -231,7 +278,10 @@ export function useWindowTabDock({
       unlistenDrop();
       syncCollapsed(null);
     };
-  }, [tabBarRef]);
+  }, [libraryTabBarRef, tabBarRef]);
 
-  return view === "pdf" ? dockPreview : null;
+  return {
+    pdf: view === "pdf" && dockPreview?.target === "pdf" ? dockPreview.preview : null,
+    library: view === "library" && dockPreview?.target === "library" ? dockPreview.preview : null,
+  };
 }

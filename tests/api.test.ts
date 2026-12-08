@@ -742,6 +742,82 @@ describe.skipIf(!backendAvailable)("api endpoints", () => {
     expect((notOpened as { status?: unknown }).status).toBe(400);
   });
 
+  test("persists library_pdfs order and active selection independently of opened_pdfs", async () => {
+    const first = await resolveDocument({
+      file_path: "/tmp/api-test-library-first.pdf",
+      name: "library first",
+    });
+    const second = await resolveDocument({
+      file_path: "/tmp/api-test-library-second.pdf",
+      name: "library second",
+    });
+
+    const openedBefore = (await getAppState()).opened_pdfs.map((entry) => entry.pdf_document_id);
+
+    const saved = await updateAppState({
+      library_pdf_document_ids: [second.id, first.id],
+      active_library_pdf_document_id: first.id,
+    });
+    expect(saved.library_pdfs.map((entry) => ({
+      pdf_document_id: entry.pdf_document_id,
+      ordering: entry.ordering,
+      is_active: entry.is_active,
+      name: entry.pdf_document.name,
+      file_path: entry.pdf_document.file_path,
+    }))).toEqual([
+      {
+        pdf_document_id: second.id,
+        ordering: 0,
+        is_active: false,
+        name: "library second",
+        file_path: second.file_path,
+      },
+      {
+        pdf_document_id: first.id,
+        ordering: 1,
+        is_active: true,
+        name: "library first",
+        file_path: first.file_path,
+      },
+    ]);
+    // Updating library_pdfs leaves opened_pdfs untouched.
+    expect(saved.opened_pdfs.map((entry) => entry.pdf_document_id)).toEqual(openedBefore);
+
+    // Switching active Library tab updates is_active without changing ordering.
+    const switched = await updateAppState({ active_library_pdf_document_id: second.id });
+    expect(switched.library_pdfs.map((entry) => [entry.pdf_document_id, entry.ordering, entry.is_active])).toEqual([
+      [second.id, 0, true],
+      [first.id, 1, false],
+    ]);
+
+    // Reordering without specifying active keeps the previously active Library tab active.
+    const reordered = await updateAppState({ library_pdf_document_ids: [first.id, second.id] });
+    expect(reordered.library_pdfs.map((entry) => [entry.pdf_document_id, entry.ordering, entry.is_active])).toEqual([
+      [first.id, 0, false],
+      [second.id, 1, true],
+    ]);
+
+    // Unknown document id in library_pdf_document_ids is rejected with 404.
+    const missing = await updateAppState({ library_pdf_document_ids: [999_999] }).catch(
+      (error: unknown) => error,
+    );
+    expect((missing as { status?: unknown }).status).toBe(404);
+
+    // An active id that is not in library_pdf_document_ids is rejected with 400.
+    const notOpened = await updateAppState({
+      library_pdf_document_ids: [first.id],
+      active_library_pdf_document_id: second.id,
+    }).catch((error: unknown) => error);
+    expect((notOpened as { status?: unknown }).status).toBe(400);
+
+    // Clearing all Library tabs empties library_pdfs cleanly.
+    const cleared = await updateAppState({
+      library_pdf_document_ids: [],
+      active_library_pdf_document_id: null,
+    });
+    expect(cleared.library_pdfs).toEqual([]);
+  });
+
   test("resolving a document in a new window leaves opened_pdfs unchanged", async () => {
     const remembered = await resolveDocument({
       file_path: "/tmp/api-test-last-opened-kept.pdf",

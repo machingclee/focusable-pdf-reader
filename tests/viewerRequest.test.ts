@@ -53,4 +53,16 @@ describe("parseViewerRequest", () => {
     // builds, so it is refused rather than half-followed.
     expect(parseViewerRequest("?view=viewer&document=%2Fa.pdf&note=1&annotation=2")).toBeNull();
   });
+
+  test("reads a detached Library tab window with default library view and document id", () => {
+    expect(parseViewerRequest("?view=viewer&document=%2Fa.pdf&tab=library&documentId=42")).toEqual({
+      filePath: "/a.pdf",
+      noteId: null,
+      annotationId: null,
+      initialView: "library",
+      documentId: 42,
+    });
+    expect(parseViewerRequest("?view=viewer&document=%2Fa.pdf&tab=invalid")).toBeNull();
+    expect(parseViewerRequest("?view=viewer&document=%2Fa.pdf&tab=library&documentId=0")).toBeNull();
+  });
 });

@@ -36,6 +36,10 @@ export type LibraryViewProps = {
   visible: boolean;
   /** Make this document the PDF on screen. */
   onOpenDocument: (document: PdfDocumentListItem) => void;
+  /** Single-click selection of a document in the Library column. */
+  onSelectDocument?: (document: PdfDocumentListItem) => void;
+  /** Controlled selected document id (driven by the active Library tab when present). */
+  selectedDocumentId?: number | null;
   /**
    * Open this document in a viewer window of its own, beside this one.
    *
@@ -76,6 +80,8 @@ export type LibraryViewProps = {
   onRevealAnnotation?: (annotation: AnnotationWithDocument) => void;
   /** Page-level status line, for backend errors and confirmations. */
   onStatus?: (message: string) => void;
+  revealDocumentId?: number | null;
+  onRevealDocumentHandled?: () => void;
   pendingEditId?: number | null;
   onPendingEditHandled?: () => void;
 };
@@ -83,12 +89,16 @@ export type LibraryViewProps = {
 export function LibraryView({
   visible,
   onOpenDocument,
+  onSelectDocument,
+  selectedDocumentId,
   onOpenDocumentInNewWindow,
   onOpenStrip,
   onRevealNote,
   onRevealAnnotation,
   onDocumentDeleted,
   onStatus,
+  revealDocumentId = null,
+  onRevealDocumentHandled,
   pendingEditId = null,
   onPendingEditHandled,
 }: LibraryViewProps) {
@@ -193,9 +203,13 @@ export function LibraryView({
         visible={visible}
         width={documentsWidth}
         onResizeStart={onDocumentsResize}
-        selectFirst
+        selectFirst={selectedDocumentId === undefined}
+        selectedDocumentId={selectedDocumentId}
+        onSelectDocument={onSelectDocument}
         onOpenDocument={onOpenDocument}
         onOpenDocumentInNewWindow={onOpenDocumentInNewWindow}
+        revealDocumentId={revealDocumentId}
+        onRevealDocumentHandled={onRevealDocumentHandled}
         onDocumentDeleted={onDocumentDeleted}
         onStatus={onStatus}
         notes={(selectedDocument) => (

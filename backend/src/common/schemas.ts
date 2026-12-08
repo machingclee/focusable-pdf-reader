@@ -183,6 +183,7 @@ export const AppStateSchema = z.object({
   event_log_panel_width: z.number().int().nullable(),
   notes_documents_width: z.number().int().nullable(),
   opened_pdfs: z.array(AppStateOpenedPdfSchema),
+  library_pdfs: z.array(AppStateOpenedPdfSchema),
   updated_at: z.number(),
 });
 
@@ -202,6 +203,17 @@ export const UpdateAppStateBodySchema = z.object({
     .nullable()
     .optional()
     .describe("Which opened PDF tab is actively selected; must belong to the opened list when non-null"),
+  library_pdf_document_ids: z
+    .array(z.number().int().min(1))
+    .optional()
+    .describe("Library view PDF document ids from left to right; replaces app_state_library_pdf"),
+  active_library_pdf_document_id: z
+    .number()
+    .int()
+    .min(1)
+    .nullable()
+    .optional()
+    .describe("Which Library PDF tab is actively selected; must belong to the library list when non-null"),
 });
 
 export const NoteWithDocumentSchema = NoteSchema.extend({

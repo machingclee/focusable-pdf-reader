@@ -42,6 +42,11 @@ import {
   tabsReordered,
   type PdfTab,
 } from "../../store/slices/pdfTabsSlice";
+import {
+  libraryTabsReordered,
+  selectActiveLibraryTabId,
+  selectLibraryTabs,
+} from "../../store/slices/libraryTabsSlice";
 import { isTabDraggedOutOfBar, type TabBarRect } from "../../pdfTabDrag";
 
 export type PdfTabDockPreview = {
@@ -57,6 +62,12 @@ export type PdfTabDockPreview = {
 };
 
 export type PdfTabBarProps = {
+  /** Which tab strip state to bind to (`"pdf"` by default, or `"library"`). */
+  scope?: "pdf" | "library";
+  /** Minimum open tabs before the strip renders (unless a dock preview is active). */
+  minTabs?: number;
+  /** Accessible label for the tablist. */
+  ariaLabel?: string;
   onSelect: (documentId: number) => void;
   onClose: (documentId: number) => void;
   onReorder?: (orderedIds: number[]) => void;
@@ -81,6 +92,9 @@ function pointerFromActivator(event: Event | null | undefined): { x: number; y: 
 }
 
 export function PdfTabBar({
+  scope = "pdf",
+  minTabs = 2,
+  ariaLabel = "Open PDFs",
   onSelect,
   onClose,
   onReorder,
@@ -89,8 +103,8 @@ export function PdfTabBar({
   barRef,
 }: PdfTabBarProps) {
   const dispatch = useAppDispatch();
-  const tabs = useAppSelector(selectPdfTabs);
-  const activeId = useAppSelector(selectActivePdfId);
+  const tabs = useAppSelector(scope === "library" ? selectLibraryTabs : selectPdfTabs);
+  const activeId = useAppSelector(scope === "library" ? selectActiveLibraryTabId : selectActivePdfId);
   const [draggingId, setDraggingId] = useState<number | null>(null);
   const [detaching, setDetaching] = useState(false);
   const internalBarRef = useRef<HTMLDivElement | null>(null);
@@ -160,7 +174,7 @@ export function PdfTabBar({
     wasDockingRef.current = dockActive;
   }, [dockActive, dockSlot, tabs.length]);
 
-  if (tabs.length < 2 && !dockPreview) return null;
+  if (tabs.length < minTabs && !dockPreview) return null;
 
   const clearDrag = () => {
     setDraggingId(null);
@@ -214,7 +228,7 @@ export function PdfTabBar({
     const to = tabs.findIndex((tab) => tab.documentId === over.id);
     if (from < 0 || to < 0) return;
     const orderedIds = arrayMove(tabs, from, to).map((tab) => tab.documentId);
-    dispatch(tabsReordered(orderedIds));
+    dispatch(scope === "library" ? libraryTabsReordered(orderedIds) : tabsReordered(orderedIds));
     onReorder?.(orderedIds);
   };
 
@@ -260,7 +274,7 @@ export function PdfTabBar({
           ref={setBarNode}
           className={`pdf-tabs is-spread${dockPreview ? " is-dock-target" : ""}`}
           role="tablist"
-          aria-label="Open PDFs"
+          aria-label={ariaLabel}
         >
           <SortableContext
             items={visibleTabs.map((tab) => tab.documentId)}

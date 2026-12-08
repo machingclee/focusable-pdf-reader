@@ -47,13 +47,14 @@ export type AppStateOpenedPdf = {
   };
 };
 
-/** The settings row the API returns, plus its ordered open PDF tabs. */
+/** The settings row the API returns, plus its ordered PDF and Library tabs. */
 export type AppState = {
   id: number;
   notes_panel_width: number | null;
   event_log_panel_width: number | null;
   notes_documents_width: number | null;
   opened_pdfs: AppStateOpenedPdf[];
+  library_pdfs: AppStateOpenedPdf[];
   updated_at: number;
 };
 

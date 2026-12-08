@@ -44,6 +44,8 @@ model pdf_document {
   assigned_tags    rel_pdf_document_assigned_pdf_tag[]
   /// Open tab entries in `app_state_opened_pdf` pointing at this document.
   opened_in_app_state app_state_opened_pdf[]
+  /// Library tab entries in `app_state_library_pdf` pointing at this document.
+  library_in_app_state app_state_library_pdf[]
   /// Memberships that file this document in one or more document folders.
   folder_memberships rel_pdf_document_folder_pdf_document[]
 
@@ -169,6 +171,8 @@ model app_state {
   notes_documents_width Int?
   /// Opened PDF tabs in left-to-right order (`ordering`: 0..n-1).
   opened_pdfs           app_state_opened_pdf[]
+  /// Library view PDF tabs in left-to-right order (`ordering`: 0..n-1).
+  library_pdfs          app_state_library_pdf[]
   updated_at            Float // unix epoch milliseconds, written by the API
 
   @@index([id])
@@ -188,6 +192,25 @@ model app_state_opened_pdf {
   /// Left-to-right position in the tab strip, 0 first.
   ordering        Int
   /// Whether this tab is the actively selected PDF on screen.
+  is_active       Boolean      @default(false)
+
+  @@index([app_state_id, ordering])
+}
+
+/// One PDF currently open as a tab in the Library view of the main window.
+///
+/// `ordering` is its left-to-right position in the Library tab strip (0..n-1),
+/// rewritten whenever Library tabs are opened, closed, or reordered. Deleting
+/// a document from the library cascades its tab row away.
+model app_state_library_pdf {
+  id              Int          @id @default(autoincrement())
+  app_state_id    Int          @default(1)
+  app_state       app_state    @relation(fields: [app_state_id], references: [id], onDelete: Cascade)
+  pdf_document_id Int          @unique
+  pdf_document    pdf_document @relation(fields: [pdf_document_id], references: [id], onDelete: Cascade)
+  /// Left-to-right position in the Library tab strip, 0 first.
+  ordering        Int
+  /// Whether this tab is the actively selected PDF in the Library view.
   is_active       Boolean      @default(false)
 
   @@index([app_state_id, ordering])

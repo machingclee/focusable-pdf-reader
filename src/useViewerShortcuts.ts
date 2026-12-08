@@ -192,9 +192,8 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
         switchView(event.key === "1" ? "pdf" : "library");
         return;
       }
-      // The PDF view's own tabs. The Library has none, so the chord is the
-      // viewer's only while that view is up. A note dialog is holding writing,
-      // and pulling another PDF out from under it would throw the writing away.
+      // Both PDF view and Library view have tabs that ⌘⇧T can reopen. A note
+      // dialog is holding writing, so leave it alone while open.
       if (reopenTabShortcut({
         code: event.code,
         metaKey: event.metaKey,
@@ -202,7 +201,7 @@ export function useViewerShortcuts(options: ViewerShortcutOptions): void {
         altKey: event.altKey,
         shiftKey: event.shiftKey,
       })) {
-        if (view !== "pdf" || document.querySelector(".note-backdrop")) return;
+        if (document.querySelector(".note-backdrop")) return;
         event.preventDefault();
         event.stopPropagation();
         reopenClosedTab();

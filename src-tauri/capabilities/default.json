@@ -8,7 +8,8 @@
     "notes",
     "notes-app-*",
     "viewer-note-*",
-    "viewer-doc-*"
+    "viewer-doc-*",
+    "viewer-library-*"
   ],
   "permissions": [
     "core:default",

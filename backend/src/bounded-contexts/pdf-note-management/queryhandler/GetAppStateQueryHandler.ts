@@ -13,6 +13,7 @@ const EMPTY: AppState = {
   event_log_panel_width: null,
   notes_documents_width: null,
   opened_pdfs: [],
+  library_pdfs: [],
   updated_at: 0,
 };
 
@@ -32,6 +33,14 @@ export class GetAppStateQueryHandler implements IQueryHandler<GetAppStateQuery, 
             },
           },
         },
+        library_pdfs: {
+          orderBy: [{ ordering: "asc" }, { id: "asc" }],
+          include: {
+            pdf_document: {
+              select: { id: true, name: true, file_path: true },
+            },
+          },
+        },
       },
     });
     if (!row) return EMPTY;
@@ -41,6 +50,13 @@ export class GetAppStateQueryHandler implements IQueryHandler<GetAppStateQuery, 
       event_log_panel_width: row.event_log_panel_width,
       notes_documents_width: row.notes_documents_width,
       opened_pdfs: row.opened_pdfs.map((entry) => ({
+        id: entry.id,
+        pdf_document_id: entry.pdf_document_id,
+        ordering: entry.ordering,
+        is_active: entry.is_active,
+        pdf_document: entry.pdf_document,
+      })),
+      library_pdfs: row.library_pdfs.map((entry) => ({
         id: entry.id,
         pdf_document_id: entry.pdf_document_id,
         ordering: entry.ordering,
