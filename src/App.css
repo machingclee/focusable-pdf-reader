@@ -954,9 +954,16 @@ button:disabled {
   border-right: 0;
 }
 
-.thumbs {
-  display: flex;
+.thumbs-stack {
+  position: relative;
   flex: 1;
+  min-height: 0;
+}
+
+.thumbs {
+  position: absolute;
+  inset: 0;
+  display: flex;
   flex-direction: column;
   align-items: center;
   gap: 12px;
@@ -969,6 +976,11 @@ button:disabled {
      thumb's box lands on the status row. The inset keeps that landing clear of
      the backend line. */
   scroll-padding-bottom: 16px;
+}
+
+.thumbs.is-inactive {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .thumb {
@@ -1060,12 +1072,19 @@ button:disabled {
 }
 
 .scroller {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   overflow: auto;
   padding: 28px 0 64px;
   overscroll-behavior: contain;
   touch-action: pan-x pan-y;
+}
+
+.scroller.is-inactive {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 /* `align-items: center` alone is a trap once a page is wider than the window:
@@ -5096,7 +5115,9 @@ body.is-dragging-folder * {
 
 .notes-card-markdown .katex-display {
   margin: 0.4em 0;
+  padding: 0.15em 0;
   overflow-x: auto;
+  overflow-y: hidden;
 }
 
 /* ── A note referenced from another note ────────────────────────────────────
@@ -5334,7 +5355,9 @@ body.is-resizing-note * {
 
 .note-ref-markdown .katex-display {
   margin: 0.4em 0;
+  padding: 0.15em 0;
   overflow-x: auto;
+  overflow-y: hidden;
 }
 
 /* A reference with nothing to draw: still loading, deleted, or a note that is
@@ -7579,7 +7602,9 @@ html[data-fullscreen="true"] .notes-window-titlebar .titlebar-left {
 
 .ann-ref-body .katex-display {
   margin: 0.35em 0;
+  padding: 0.15em 0;
   overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .ann-ref-body img {

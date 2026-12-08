@@ -287,7 +287,17 @@ const PDF_PEN_SESSION = 0;
 
 export function ViewerWindow() {
   const stageRef = useRef<HTMLDivElement>(null);
-  const scrollerRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  /** Mounted `.scroller` element per open PDF key (`null` for the empty pane). */
+  const scrollersByKeyRef = useRef(new Map<string | null, HTMLDivElement>());
+  const activeKeyRef = useRef<string | null>(null);
+  const registerScroller = useCallback((key: string | null, node: HTMLDivElement | null) => {
+    if (node) scrollersByKeyRef.current.set(key, node);
+    else scrollersByKeyRef.current.delete(key);
+    if (key === activeKeyRef.current) {
+      scrollerRef.current = node;
+    }
+  }, []);
   const tabBarRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -496,6 +506,11 @@ export function ViewerWindow() {
    * band was standing on all describe a document that is no longer on screen.
    */
   const resetStageForDocument = useCallback(() => {
+    transientRef.current?.abort();
+    zoomAnchorRef.current = null;
+    layoutAnchorRef.current = null;
+    restoreHoldUntil.current = 0;
+    jumpingToPage.current = null;
     parkedCenterYRef.current = null;
     contentLockRef.current = null;
     dragLockRef.current = null;
@@ -559,6 +574,8 @@ export function ViewerWindow() {
   const session = usePdfDocumentSession({
     layoutRef: pageLayoutRef,
     zoomRef,
+    currentPageRef,
+    panRef,
     scrollerRef,
     fileInputRef,
     clearSearch: () => dispatch(searchCleared()),
@@ -566,9 +583,21 @@ export function ViewerWindow() {
     onClosed: () => resetStageForDocument(),
     setZoom,
     onImported: adoptImportedTabs,
+    onExistingTabActivated: () => {
+      const { tabs, activeId } = store.getState().pdfTabs;
+      persistOpenedTabsRef.current(tabs.map((tab) => tab.documentId), activeId);
+    },
   });
 
   const pdf = session.pdf;
+  const openDocs = session.openDocs;
+  const activeKey = session.activeKey;
+  const activeName = session.activeName;
+  activeKeyRef.current = activeKey;
+  const activeScrollerNode = scrollersByKeyRef.current.get(activeKey) ?? null;
+  if (activeScrollerNode !== null || activeKey === null) {
+    scrollerRef.current = activeScrollerNode;
+  }
   const pdfRef = session.documentRef;
   const openDocRef = session.openedFile;
   const pendingPageRestore = session.pendingPage;
@@ -576,7 +605,15 @@ export function ViewerWindow() {
   const pendingScrollRestore = session.pendingScroll;
   const skipRestoreUntilZoom = session.skipRestoreUntilZoom;
   const restoreTick = session.restoreTick;
-  const { openWithPicker, openViaLibrary, closePdf, openFiles } = session;
+  const {
+    openWithPicker,
+    openViaLibrary,
+    closePdf,
+    openFiles,
+    activateOpenPath,
+    evictPath,
+    syncOpenNames,
+  } = session;
 
   /**
    * What this window was opened for, when it is a window of its own.
@@ -951,7 +988,7 @@ export function ViewerWindow() {
   const { data: savedDocuments } = pdfDocumentApi.endpoints.listDocuments.useQuery(undefined, {
     skip: !openPath,
   });
-  // A rename in the library should reach the tab that already shows that document.
+  // A rename in the library should reach the tab and open session that already show that document.
   useEffect(() => {
     if (!savedDocuments) return;
     dispatch(tabLabelsSynced(savedDocuments.map((document) => ({
@@ -959,7 +996,8 @@ export function ViewerWindow() {
       path: document.file_path,
       name: document.name,
     }))));
-  }, [dispatch, savedDocuments]);
+    syncOpenNames(new Map(savedDocuments.map((document) => [document.file_path, document.name])));
+  }, [dispatch, savedDocuments, syncOpenNames]);
   const openDocumentId = useMemo(
     () =>
       openPath ? (savedDocuments?.find((document) => document.file_path === openPath)?.id ?? null) : null,
@@ -1754,13 +1792,13 @@ export function ViewerWindow() {
   const [documentsMounted, setDocumentsMounted] = useState(documentsOpen);
   if (documentsOpen && !documentsMounted) setDocumentsMounted(true);
 
-  // The PDF view is hidden, not unmounted, so a page box can stay focused after
-  // the reader has gone to Notes. That hidden field would take Ctrl+Z.
+  // The PDF view and inactive PDF panes are hidden, not unmounted, so a focused
+  // element inside them must blur when leaving to avoid stealing keyboard input.
   useEffect(() => {
     const active = document.activeElement;
     if (!(active instanceof HTMLElement) || active === document.body) return;
-    if (active.closest(".is-hidden")) active.blur();
-  }, [view]);
+    if (active.closest(".is-hidden, .is-inactive")) active.blur();
+  }, [activeKey, view]);
 
 
   zoomRef.current = zoom;
@@ -1817,7 +1855,7 @@ export function ViewerWindow() {
 
   // The window is named after the open document, wherever names are shown.
   useDocumentTitle({
-    sourceName: pdf?.sourceName ?? null,
+    sourceName: activeName ?? pdf?.sourceName ?? null,
     appTitle: APP_TITLE,
     isWindowOfItsOwn: isReferenceViewer,
   });
@@ -2058,14 +2096,6 @@ export function ViewerWindow() {
     applyPan(NO_PAN);
   }, [applyPan]);
 
-  // Another document starts from its own pages and its own offsets: an offset left
-  // by the last one would draw the new pages off them, and a scale left by a gesture
-  // on the last one would draw them at a zoom nothing else knows about.
-  useEffect(() => {
-    resetPan();
-    transient.abort();
-  }, [pdf, resetPan, transient]);
-
   /**
    * The corrections that hold the reader's place: the point a zoom keeps still,
    * and the page corner a layout change keeps still.
@@ -2082,6 +2112,7 @@ export function ViewerWindow() {
     restoreHoldUntil,
     transient,
     trigger: { zoom, layout: pageLayout },
+    activeKey,
   });
 
   const scrollScrollerTo = useCallback((node: HTMLElement, block: "start" | "center"): number | null => {
@@ -2539,6 +2570,7 @@ export function ViewerWindow() {
     trigger: {
       focusMode,
       pdfOpen: pdf !== null,
+      docKey: activeKey,
       stripCount: badged.length,
       stage: stage.size,
       layout: pageLayout,
@@ -2566,6 +2598,8 @@ export function ViewerWindow() {
     dispatch(tabActivated(documentId));
     const { tabs, activeId } = store.getState().pdfTabs;
     persistOpenedTabs(tabs.map((tab) => tab.documentId), activeId);
+    // Already open in this window: switch synchronously with zero reload.
+    if (activateOpenPath(chosen.path, chosen.name)) return;
     void openViaLibrary(chosen.path, chosen.name).then((opened) => {
       if (!opened && previous != null) {
         dispatch(tabActivated(previous));
@@ -2573,17 +2607,19 @@ export function ViewerWindow() {
         persistOpenedTabs(reverted.tabs.map((tab) => tab.documentId), reverted.activeId);
       }
     });
-  }, [dispatch, openViaLibrary, persistOpenedTabs]);
+  }, [activateOpenPath, dispatch, openDocRef, openViaLibrary, persistOpenedTabs]);
 
   /**
    * Close this tab. The one on screen, closed, gives way to its neighbour; the
    * last one leaves the page empty. The id is kept so ⌘⇧T can open it again.
    */
   const closePdfTab = useCallback((documentId: number) => {
+    const closing = store.getState().pdfTabs.tabs.find((tab) => tab.documentId === documentId);
     const wasActive = store.getState().pdfTabs.activeId === documentId;
     dispatch(tabClosed(documentId));
     const { tabs, activeId } = store.getState().pdfTabs;
     persistOpenedTabs(tabs.map((tab) => tab.documentId), activeId);
+    if (closing) evictPath(closing.path);
     if (!wasActive) return;
     const next = selectActivePdfTab(store.getState());
     if (!next) {
@@ -2591,10 +2627,11 @@ export function ViewerWindow() {
       return;
     }
     if (openDocRef.current?.path === next.path) return;
+    if (activateOpenPath(next.path, next.name)) return;
     void openViaLibrary(next.path, next.name).then((opened) => {
       if (!opened) closePdf();
     });
-  }, [closePdf, dispatch, openViaLibrary, persistOpenedTabs]);
+  }, [activateOpenPath, closePdf, dispatch, evictPath, openDocRef, openViaLibrary, persistOpenedTabs]);
 
   /**
    * Tear a tab out of the strip into a viewer window of its own and remove it
@@ -2626,6 +2663,7 @@ export function ViewerWindow() {
         dispatch(tabDetached(documentId));
         const { tabs, activeId } = store.getState().pdfTabs;
         persistOpenedTabs(tabs.map((entry) => entry.documentId), activeId);
+        evictPath(tab.path);
         if (!wasActive) return;
         const next = selectActivePdfTab(store.getState());
         if (!next) {
@@ -2633,12 +2671,13 @@ export function ViewerWindow() {
           return;
         }
         if (openDocRef.current?.path === next.path) return;
+        if (activateOpenPath(next.path, next.name)) return;
         void openViaLibrary(next.path, next.name).then((opened) => {
           if (!opened) closePdf();
         });
       })();
     },
-    [closePdf, dispatch, openDocRef, openViaLibrary, persistOpenedTabs, setSavedToast],
+    [activateOpenPath, closePdf, dispatch, evictPath, openDocRef, openViaLibrary, persistOpenedTabs, setSavedToast],
   );
 
   /**
@@ -2672,7 +2711,9 @@ export function ViewerWindow() {
         persistOpenedTabs(tabs.map((tab) => tab.documentId), activeId);
         closeSourceAndFocus();
         if (openDocRef.current?.path !== payload.filePath) {
-          void openViaLibrary(payload.filePath, payload.documentName);
+          if (!activateOpenPath(payload.filePath, payload.documentName)) {
+            void openViaLibrary(payload.filePath, payload.documentName);
+          }
         }
         return;
       }
@@ -2684,7 +2725,7 @@ export function ViewerWindow() {
         }
       });
     },
-    [dispatch, openDocRef, openViaLibrary, persistOpenedTabs],
+    [activateOpenPath, dispatch, openDocRef, openViaLibrary, persistOpenedTabs],
   );
 
   /** Resolve the document this detached viewer window holds, for top-bar drag docking. */
@@ -2839,12 +2880,6 @@ export function ViewerWindow() {
 
 
 
-
-  useEffect(() => {
-    return () => {
-      void pdfRef.current?.document.cleanup();
-    };
-  }, []);
 
   /**
    * Put a page point on the reading line.
@@ -4015,10 +4050,16 @@ export function ViewerWindow() {
       }
       const remaining = pdfDocumentApi.endpoints.listDocuments.select()(store.getState()).data ?? [];
       const next = deletedOpenDocument(openDocRef.current?.path, document.file_path, remaining);
-      if (next.action === "leave") return;
+      if (next.action === "leave") {
+        evictPath(document.file_path);
+        return;
+      }
       if (next.action === "open") {
+        evictPath(document.file_path);
         setRecents((current) => dropRecent(current, document.file_path));
-        await openViaLibrary(next.file_path, next.name);
+        if (!activateOpenPath(next.file_path, next.name)) {
+          await openViaLibrary(next.file_path, next.name);
+        }
         return;
       }
       try {
@@ -4034,17 +4075,20 @@ export function ViewerWindow() {
       } catch (cause) {
         if (openDocRef.current?.path !== document.file_path) return;
         if ((cause as { status?: unknown }).status !== 404) return;
+        evictPath(document.file_path);
         setRecents((current) => dropRecent(current, document.file_path));
         const nextTab = selectActivePdfTab(store.getState());
         if (nextTab) {
-          await openViaLibrary(nextTab.path, nextTab.name);
+          if (!activateOpenPath(nextTab.path, nextTab.name)) {
+            await openViaLibrary(nextTab.path, nextTab.name);
+          }
           return;
         }
         closePdf();
         setError("That file is no longer available.");
       }
     },
-    [closePdf, dispatch, isViewerWindow, openViaLibrary, resolveDocument],
+    [activateOpenPath, closePdf, dispatch, evictPath, isViewerWindow, openDocRef, openViaLibrary, resolveDocument],
   );
 
   /**
@@ -4058,10 +4102,12 @@ export function ViewerWindow() {
   const openDocumentFromNotes = useCallback(
     async (document: PdfDocumentListItem) => {
       switchView("pdf");
-      // Already on screen: make sure it has a tab and show that, instead of
-      // opening it a second time. Any other document is a new tab; the one that
-      // was on screen stays in the strip.
-      if (openDocRef.current?.path === document.file_path) {
+      // Already open in this window (active or background tab): make sure it has
+      // a tab and activate it synchronously without reloading from disk.
+      if (
+        openDocRef.current?.path === document.file_path ||
+        activateOpenPath(document.file_path, document.name)
+      ) {
         dispatch(tabsOpened([{
           documentId: document.id,
           path: document.file_path,
@@ -4073,7 +4119,7 @@ export function ViewerWindow() {
       }
       if (!(await openViaLibrary(document.file_path, document.name))) switchView("library");
     },
-    [dispatch, openViaLibrary, persistOpenedTabs],
+    [activateOpenPath, dispatch, openDocRef, openViaLibrary, persistOpenedTabs],
   );
 
   /**
@@ -4534,7 +4580,7 @@ export function ViewerWindow() {
         {/* Stands in for the native title bar we hide in tauri.conf.json: it is
           what makes the window draggable, and what shows the open document. */}
         <TitleBar
-          title={pdf?.sourceName ?? APP_TITLE}
+          title={activeName ?? pdf?.sourceName ?? APP_TITLE}
           tab={view}
           onTabChange={switchView}
         />
@@ -4581,8 +4627,8 @@ export function ViewerWindow() {
                   onStatus={setSavedToast}
                 />
               )}
-              {pdf && (
-                <PDFThumbnailRail pages={pdf.pages} sourceName={pdf.sourceName} />
+              {openDocs.length > 0 && (
+                <PDFThumbnailRail openDocs={openDocs} activeKey={activeKey} />
               )}
               <ViewerStage
                 stageRef={stageRef}
@@ -4605,8 +4651,9 @@ export function ViewerWindow() {
                     : null
                 }
                 pages={{
-                  pdf,
-                  scrollerRef,
+                  openDocs,
+                  activeKey,
+                  registerScroller,
                   highlights: {
                     marks: documentMarks,
                     penDown: highlightMode,

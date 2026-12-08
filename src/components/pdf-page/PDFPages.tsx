@@ -1,41 +1,25 @@
 /**
- * The pages themselves, inside the stage's scroller: the document laid out single
- * or two-up, or the invitation when nothing is open.
+ * The pages themselves, inside the stage's scroller: every open PDF stays
+ * mounted in its own scroller pane so switching tabs is instantaneous, with all
+ * rendered page canvases, text layers, and scroll positions preserved in memory.
  *
- * The column is a component of its own because it is the one place the page's
- * tools meet: the search hits painted on a page, the document's marks, its pins,
- * and whichever tool is armed. What it draws *of* them is defined elsewhere — the
- * marks and pins belong to the document, the hits to the find bar — and this
- * column decides which page gets which of them.
- *
- * What the reader has chosen — the zoom, the layout, the hit they are on — the
- * column reads from the store itself. That is why no zoom, layout or find state is
- * threaded down through the viewer: a zoom tick rewrites one custom property on
- * the column and re-renders the column, not the window that holds the stage.
- *
- * The zoom is handed to CSS as one custom property on the column (`--zoom`), so a
- * zoom tick rewrites a variable instead of re-rendering every page in the
- * document.
- *
- * The column also decides **which page is painted early**, and **which page is given
- * back**: the pages either side of the one being read are painted before the scroll
- * reaches them (`pageLookahead`), so a page's bitmap is ready rather than filling in
- * under the reader's eye; the ones that fall further behind are released, so a long
- * document costs a bounded amount of the webview's memory instead of a canvas per page
- * ever seen. That is a second reason the reading page is read from the store here —
- * the page the counter names is the page the reader is looking at, and it is already
- * written once a scroll frame.
+ * The active pane draws from the viewer slice's live zoom, page, search hits,
+ * marks, and annotations. Inactive panes stay frozen at their own saved zoom
+ * and reading page and are hidden with `visibility: hidden` + `inert` (never
+ * `display: none`, which would drop scroll offsets in WebKit), so scrolling or
+ * zooming the active PDF never disturbs or re-renders hidden tabs.
  */
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { PdfPageView } from "./PdfPageView";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { NO_ANNOTATIONS, PdfPageView } from "./PdfPageView";
 import { EmptyDocument } from "../stage/EmptyDocument";
-import type { LoadedPdf, PdfLinkActions } from "../../pdf";
+import type { PdfLinkActions } from "../../pdf";
+import type { OpenPdfEntry } from "../../openPdfPool";
 import type { RecentDoc } from "../../prefs";
-import type { SearchBox } from "../../search";
+import type { SearchBox, SearchHit } from "../../search";
 import type { DocumentHighlight, StripHighlight } from "../../stripHighlight";
 import type { PageAnnotation } from "../../annotation";
 import type { AnnotationContentTools, AnnotationEditTools } from "../annotation/PageAnnotation";
-import { pairPages, SPREAD_GAP_PX } from "../../pageLayout";
+import { pairPages, SPREAD_GAP_PX, type PageLayout } from "../../pageLayout";
 import { pageLookahead, RENDER_AHEAD_PAGES, retainPages, withinLookahead } from "../../pageLookahead";
 import { noteScroll, setReadingPage } from "../../renderScheduler";
 import { perf } from "../../perfFlags";
@@ -130,8 +114,10 @@ export type EmptyColumnProps = {
 };
 
 export type PagesColumnProps = {
-  pdf: LoadedPdf | null;
-  scrollerRef: RefObject<HTMLDivElement | null>;
+  openDocs: readonly OpenPdfEntry[];
+  activeKey: string | null;
+  /** Registers each pane's scroller element (or `null` key for the empty pane). */
+  registerScroller: (key: string | null, node: HTMLDivElement | null) => void;
   highlights: HighlightToolsProps;
   annotations: AnnotationToolsProps;
   empty: EmptyColumnProps;
@@ -140,24 +126,70 @@ export type PagesColumnProps = {
 };
 
 const NO_HITS: Array<{ index: number; boxes: SearchBox[] }> = [];
+const NO_SEARCH_HITS: readonly SearchHit[] = [];
 /** Stands in for a page with no saved stroke, so the common case allocates nothing. */
 const NO_MARKS: readonly StripHighlight[] = [];
+const noop = () => {};
 
-export function PDFPages({
-  pdf,
-  scrollerRef,
+const INACTIVE_HIGHLIGHTS: HighlightToolsProps = {
+  marks: [],
+  penDown: false,
+  onStroke: noop,
+  onMenu: noop,
+};
+
+const INACTIVE_ANNOTATIONS: AnnotationToolsProps = {
+  ofPage: () => NO_ANNOTATIONS,
+  toolArmed: false,
+  onPlace: noop,
+  onMenu: noop,
+  foundId: null,
+  movingId: null,
+  onPress: noop,
+  content: null,
+  edit: null,
+};
+
+type PdfDocumentPaneProps = {
+  entry: OpenPdfEntry;
+  active: boolean;
+  zoom: number;
+  currentPage: number;
+  layout: PageLayout;
+  pdfDarkMode: boolean;
+  searchHits: readonly SearchHit[];
+  activeHit: number;
+  highlights: HighlightToolsProps;
+  annotations: AnnotationToolsProps;
+  linkActionsRef: { readonly current: PdfLinkActions };
+  registerScroller: (key: string | null, node: HTMLDivElement | null) => void;
+};
+
+const PdfDocumentPane = memo(function PdfDocumentPane({
+  entry,
+  active,
+  zoom,
+  currentPage,
+  layout,
+  pdfDarkMode,
+  searchHits,
+  activeHit,
   highlights,
   annotations,
-  empty,
   linkActionsRef,
-}: PagesColumnProps) {
-  const zoom = useAppSelector(selectZoom);
-  const layout = useAppSelector(selectPageLayout);
-  const pdfDarkMode = useAppSelector(selectPdfDarkMode);
-  const currentPage = useAppSelector(selectCurrentPage);
+  registerScroller,
+}: PdfDocumentPaneProps) {
+  const { pdf } = entry;
+  const paneScrollerRef = useRef<HTMLDivElement | null>(null);
   const renderZoom = useDebouncedValue(zoom, RENDER_ZOOM_DEBOUNCE_MS, RENDER_ZOOM_MAX_WAIT_MS);
-  const activeHit = useAppSelector(selectActiveHit);
-  const searchHits = useAppSelector(selectSearchHits);
+
+  const setScrollerNode = useCallback(
+    (node: HTMLDivElement | null) => {
+      paneScrollerRef.current = node;
+      registerScroller(entry.key, node);
+    },
+    [entry.key, registerScroller],
+  );
 
   /**
    * The hits of each page, with the index of the hit in the whole document.
@@ -191,29 +223,30 @@ export function PDFPages({
 
   /* Pairing is a walk of the whole document: worth keeping while nothing about it
      has changed, since this component re-renders on every zoom tick. */
-  const spreads = useMemo(() => (pdf ? pairPages(pdf.pages) : []), [pdf]);
+  const spreads = useMemo(() => pairPages(pdf.pages), [pdf]);
 
   /* The pages painted before the scroll reaches them, counted from the page being
      read. Rebuilt when the reading page changes — that is, once per page crossed,
      which is the rate the window is meant to slide at — and not per scroll frame. */
   const lookahead = useMemo(
-    () => pageLookahead(pdf?.pages.length ?? 0, currentPage, RENDER_AHEAD_PAGES),
+    () => pageLookahead(pdf.pages.length, currentPage, RENDER_AHEAD_PAGES),
     [pdf, currentPage],
   );
 
-  /* What the render scheduler admits, and when: which page the far work counts its
-     distance from, and when the page area last moved (far work stands down while the
-     reader is moving it). Both are one line each — the policy itself lives in
-     `renderScheduler`, which has no React in it. */
-  useEffect(() => setReadingPage(currentPage), [currentPage]);
+  /* Only the active document drives the shared render scheduler. */
+  useEffect(() => {
+    if (!active) return;
+    setReadingPage(currentPage);
+  }, [active, currentPage]);
 
   useEffect(() => {
-    const scroller = scrollerRef.current;
-    if (!scroller || !pdf) return;
+    if (!active) return;
+    const scroller = paneScrollerRef.current;
+    if (!scroller) return;
     const onScroll = () => noteScroll();
     scroller.addEventListener("scroll", onScroll, { passive: true });
     return () => scroller.removeEventListener("scroll", onScroll);
-  }, [pdf, scrollerRef]);
+  }, [active]);
 
   /* The wider window a page keeps its bitmap inside; past it, the page is given back
      to the document. Wider than the lookahead on purpose: the gap between the two is
@@ -221,67 +254,123 @@ export function PDFPages({
      document costs (see `retainPages`, which shortens it as the zoom grows — a bitmap
      is four times the size at 200%). */
   const retained = useMemo(
-    () => pageLookahead(pdf?.pages.length ?? 0, currentPage, retainPages(renderZoom)),
+    () => pageLookahead(pdf.pages.length, currentPage, retainPages(renderZoom)),
     [pdf, currentPage, renderZoom],
   );
 
   return (
-    <div className="scroller" ref={scrollerRef}>
-      {pdf ? (
-        <div
-          className={[
-            "pages",
-            layout === "two" && "is-spread",
-            pdfDarkMode && "is-dark",
-          ]
-            .filter(Boolean)
-            .join(" ")}
-          /* The column a zoom offsets when the scroller has nowhere to move it
-             (`zoomPan`); the viewer writes `--pan-x` / `--pan-y` here. */
-          data-pages=""
-          style={{
-            ["--zoom" as string]: String(zoom),
-            ["--spread-gap" as string]: `${SPREAD_GAP_PX}px`,
-          }}
-        >
-          {spreads.map((pair) => (
-            <div className="page-spread" key={`${pdf.sourceName}-spread-${pair[0]!.index}`}>
-              {pair.map((page) => (
-                <PdfPageView
-                  key={`${pdf.sourceName}-${page.index}`}
-                  page={page}
-                  renderZoom={renderZoom}
-                  lookahead={!perf("no-lookahead") && withinLookahead(lookahead, page.index)}
-                  retain={withinLookahead(retained, page.index)}
-                  hits={hitsByPage.get(page.index) ?? NO_HITS}
-                  activeHit={activeHit}
-                  marks={marksByPage.get(page.index) ?? NO_MARKS}
-                  annotations={annotations.ofPage(page.index)}
-                  highlighting={highlights.penDown}
-                  onStroke={highlights.onStroke}
-                  onMarkContextMenu={highlights.onMenu}
-                  annotating={annotations.toolArmed}
-                  onAnnotationPoint={annotations.onPlace}
-                  onAnnotationMenu={annotations.onMenu}
-                  foundAnnotationId={annotations.foundId}
-                  movingAnnotationId={annotations.movingId}
-                  onAnnotationPress={annotations.onPress}
-                  annotationContent={annotations.content}
-                  annotationEdit={annotations.edit}
-                  linkActionsRef={linkActionsRef}
-                  viewportRef={scrollerRef}
-                />
-              ))}
-            </div>
-          ))}
-        </div>
-      ) : (
-        <EmptyDocument
-          busy={empty.busy}
-          onOpenPicker={empty.onOpenPicker}
-          onOpenRecent={empty.onOpenRecent}
-        />
-      )}
+    <div
+      className={active ? "scroller" : "scroller is-inactive"}
+      ref={setScrollerNode}
+      aria-hidden={!active || undefined}
+      inert={!active || undefined}
+    >
+      <div
+        className={[
+          "pages",
+          layout === "two" && "is-spread",
+          pdfDarkMode && "is-dark",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        /* The column a zoom offsets when the scroller has nowhere to move it
+           (`zoomPan`); the viewer writes `--pan-x` / `--pan-y` here. */
+        data-pages=""
+        style={{
+          ["--zoom" as string]: String(zoom),
+          ["--spread-gap" as string]: `${SPREAD_GAP_PX}px`,
+        }}
+      >
+        {spreads.map((pair) => (
+          <div className="page-spread" key={`${entry.key}-spread-${pair[0]!.index}`}>
+            {pair.map((page) => (
+              <PdfPageView
+                key={`${entry.key}-${page.index}`}
+                page={page}
+                renderZoom={renderZoom}
+                active={active}
+                lookahead={!perf("no-lookahead") && withinLookahead(lookahead, page.index)}
+                retain={withinLookahead(retained, page.index)}
+                hits={hitsByPage.get(page.index) ?? NO_HITS}
+                activeHit={activeHit}
+                marks={marksByPage.get(page.index) ?? NO_MARKS}
+                annotations={annotations.ofPage(page.index)}
+                highlighting={highlights.penDown}
+                onStroke={highlights.onStroke}
+                onMarkContextMenu={highlights.onMenu}
+                annotating={annotations.toolArmed}
+                onAnnotationPoint={annotations.onPlace}
+                onAnnotationMenu={annotations.onMenu}
+                foundAnnotationId={annotations.foundId}
+                movingAnnotationId={annotations.movingId}
+                onAnnotationPress={annotations.onPress}
+                annotationContent={annotations.content}
+                annotationEdit={annotations.edit}
+                linkActionsRef={linkActionsRef}
+                viewportRef={paneScrollerRef}
+              />
+            ))}
+          </div>
+        ))}
+      </div>
     </div>
+  );
+});
+
+export function PDFPages({
+  openDocs,
+  activeKey,
+  registerScroller,
+  highlights,
+  annotations,
+  empty,
+  linkActionsRef,
+}: PagesColumnProps) {
+  const viewerZoom = useAppSelector(selectZoom);
+  const layout = useAppSelector(selectPageLayout);
+  const pdfDarkMode = useAppSelector(selectPdfDarkMode);
+  const viewerCurrentPage = useAppSelector(selectCurrentPage);
+  const activeHit = useAppSelector(selectActiveHit);
+  const searchHits = useAppSelector(selectSearchHits);
+
+  const setEmptyScrollerNode = useCallback(
+    (node: HTMLDivElement | null) => {
+      registerScroller(null, node);
+    },
+    [registerScroller],
+  );
+
+  return (
+    <>
+      {openDocs.map((entry) => {
+        const active = entry.key === activeKey;
+        return (
+          <PdfDocumentPane
+            key={entry.key}
+            entry={entry}
+            active={active}
+            zoom={active ? viewerZoom : (entry.zoom ?? 1)}
+            currentPage={active ? viewerCurrentPage : entry.currentPage}
+            layout={layout}
+            pdfDarkMode={pdfDarkMode}
+            searchHits={active ? searchHits : NO_SEARCH_HITS}
+            activeHit={active ? activeHit : -1}
+            highlights={active ? highlights : INACTIVE_HIGHLIGHTS}
+            annotations={active ? annotations : INACTIVE_ANNOTATIONS}
+            linkActionsRef={linkActionsRef}
+            registerScroller={registerScroller}
+          />
+        );
+      })}
+      {activeKey === null && (
+        <div className="scroller" ref={setEmptyScrollerNode}>
+          <EmptyDocument
+            busy={empty.busy}
+            onOpenPicker={empty.onOpenPicker}
+            onOpenRecent={empty.onOpenRecent}
+          />
+        </div>
+      )}
+    </>
   );
 }

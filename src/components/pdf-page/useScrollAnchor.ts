@@ -108,6 +108,8 @@ export type ScrollAnchorOptions = {
   transient?: TransientZoom | null;
   /** Run after a zoom, and after a layout change. */
   trigger: { zoom: number; layout: PageLayout };
+  /** Active PDF key: re-binds the pan-folding scroll listener when switching tabs. */
+  activeKey?: string | null;
 };
 
 export function useScrollAnchor({
@@ -122,6 +124,7 @@ export function useScrollAnchor({
   restoreHoldUntil,
   transient = null,
   trigger,
+  activeKey = null,
 }: ScrollAnchorOptions): void {
   // Through a ref: the correction belongs to the change that asked for it, and a
   // caller passing a fresh arrow must not re-run it on every render.
@@ -257,7 +260,7 @@ export function useScrollAnchor({
     };
     scroller.addEventListener("scroll", onScroll, { passive: true });
     return () => scroller.removeEventListener("scroll", onScroll);
-  }, [applyPan, pan, scrollerPlace, scrollerRef]);
+  }, [activeKey, applyPan, pan, scrollerPlace, scrollerRef]);
 
   useLayoutEffect(() => {
     const anchor = layoutAnchorRef.current;

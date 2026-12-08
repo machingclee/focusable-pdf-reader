@@ -1,30 +1,35 @@
 /**
- * The open document: reading it, opening another, and letting it go.
+ * The open documents: reading them, switching between them, and letting them go.
  *
- * This is the one part of the viewer that cannot be a reducer. A document is a
+ * This is the one part of the viewer that cannot be a reducer. Each document is a
  * parsed pdf.js object graph with workers, page proxies and canvases behind it —
- * nothing a slice could hold or copy — and every open begins with bytes read from
- * disk, through the library, or from a browser `File`. So the session keeps the
- * document itself, and tells the store the parts the chrome shows
- * (`documentSlice`: path, name, page count, busy, the error line, recents).
+ * nothing a slice could hold or copy — and every first open begins with bytes read
+ * from disk, through the library, or from a browser `File`. So the session keeps
+ * every opened document alive in a pool (`openPdfPool`), and tells the store the
+ * parts the chrome shows for the active one (`documentSlice`: path, name, page
+ * count, busy, the error line, recents).
  *
- * Three rules are the reason it is a hook of its own rather than a handful of
+ * Switching to a PDF that is already open in this window is instantaneous: no
+ * backend import, no disk read, no pdf.js re-parse, and no canvas re-render.
+ * Documents stay mounted in the pool until their tab is closed, detached to
+ * another window, or deleted.
+ *
+ * Three rules remain the reason this is a hook of its own rather than a handful of
  * callbacks in the window:
  *
  * - **One open at a time.** `openSeq` numbers the opens, and a slower one that
- *   finishes after a newer one started drops its result instead of painting over
- *   the newer document.
- * - **A page is restored, not jumped.** An open records the page the document was
- *   last read at (`pendingPage`), how far into that page the window was
- *   (`pendingScroll`, when this window has left the file before), and the zoom
- *   it must settle at first (`skipRestoreUntilZoom`); `usePlaceRestore` answers
- *   the request once the pages exist. Nothing here scrolls.
+ *   finishes after a newer one (or an instant tab switch) drops its result instead
+ *   of painting over the active document.
+ * - **A first open restores its place; a switch already has it.** A fresh load
+ *   records `pendingPage`, `pendingScroll`, and `skipRestoreUntilZoom` for
+ *   `usePlaceRestore`. Switching back to an already-open PDF keeps its mounted
+ *   scroller, canvases, zoom, and pan untouched.
  * - **The library is the owner of the file.** A path goes through
  *   `importDocument`, which copies it into the app's library and answers with the
  *   row that owns the copy; only when the backend cannot answer is the file read
  *   directly, and then the notes are out of reach and the reader is told so.
  */
-import { useCallback, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { readFile } from "@tauri-apps/plugin-fs";
 import { apiErrorMessage } from "../../store/api/baseApi";
@@ -57,16 +62,49 @@ import { isPdfFile } from "../../pdfDrop";
 import { isTauri } from "../../windowBridge";
 import { MAX_ZOOM, MIN_ZOOM } from "../../viewerLimits";
 import { store } from "../../store/store";
-import { pdfPlaceRemembered, selectPdfScrollPlace } from "../../store/slices/pdfTabsSlice";
+import {
+  pdfPlaceRemembered,
+  selectPdfScrollPlace,
+  tabActivated,
+} from "../../store/slices/pdfTabsSlice";
 import { readPdfScrollPlace, type PdfScrollPlace } from "../../pdfScrollPlace";
 import type { PdfDocumentWithNotes } from "../../types/dto";
+import { NO_PAN, type PanPoint } from "../../zoomPan";
+import {
+  EMPTY_OPEN_PDF_POOL,
+  activateOpenPdf,
+  activeOpenPdf,
+  clearOpenPdfPool,
+  createOpenPdfEntry,
+  findOpenPdfByPath,
+  removeOpenPdfByPath,
+  syncOpenPdfNames,
+  updateOpenPdf,
+  upsertOpenPdf,
+  type OpenPdfEntry,
+  type OpenPdfPatch,
+  type OpenPdfPool,
+} from "../../openPdfPool";
+
+function destroyLoadedPdf(loaded: LoadedPdf): void {
+  const task = loaded.document.loadingTask;
+  if (task && typeof task.destroy === "function") {
+    void task.destroy().catch(() => undefined);
+    return;
+  }
+  void loaded.document.cleanup().catch(() => undefined);
+}
 
 export type PdfDocumentSessionOptions = {
   /** The page layout in force, read when an open decides its first page. */
   layoutRef: RefObject<PageLayout>;
-  /** The zoom, written when an open fits the page to the window. */
+  /** The zoom, read when leaving a PDF and written when fitting or restoring one. */
   zoomRef: RefObject<number>;
-  /** The page area, whose width a fit measures against. */
+  /** The reading page, read when leaving a PDF so its inactive pane keeps its place. */
+  currentPageRef: RefObject<number>;
+  /** The page column's zoom-pan offset, preserved per open PDF. */
+  panRef: RefObject<PanPoint>;
+  /** The active page area, whose width a fit measures against. */
   scrollerRef: RefObject<HTMLDivElement | null>;
   /** The hidden file input a browser build clicks instead of a native dialog. */
   fileInputRef: RefObject<HTMLInputElement | null>;
@@ -76,7 +114,7 @@ export type PdfDocumentSessionOptions = {
   onOpened: (loaded: LoadedPdf) => void;
   /** The document is gone, or is being replaced. */
   onClosed: () => void;
-  /** A fit-width zoom, applied through the viewer's own zoom. */
+  /** A fit-width or restored zoom, applied through the viewer's own zoom. */
   setZoom: (zoom: number) => void;
   /**
    * The library accepted these documents, and the first of them is about to be
@@ -87,14 +125,25 @@ export type PdfDocumentSessionOptions = {
    * screen stays up.
    */
   onImported?: (documents: PdfDocumentWithNotes[]) => void;
+  /**
+   * Called when `openViaLibrary` switches directly to a tab that is already
+   * open in memory, so the caller can persist the active tab change.
+   */
+  onExistingTabActivated?: () => void;
 };
 
 export type PdfDocumentSession = {
-  /** The parsed document, or null. */
+  /** The active parsed document, or null. */
   pdf: LoadedPdf | null;
-  /** The same value, for the handlers that are installed once. */
+  /** All currently opened PDFs kept alive in this window. */
+  openDocs: readonly OpenPdfEntry[];
+  /** Stable key of the active open PDF, or null when none is shown. */
+  activeKey: string | null;
+  /** Display name of the active open PDF (tracks library renames). */
+  activeName: string | null;
+  /** The active document, for handlers that are installed once. */
   documentRef: RefObject<LoadedPdf | null>;
-  /** The file the document came from, as the reader recognises it. */
+  /** The file the active document came from, as the reader recognises it. */
   openedFile: RefObject<{ name: string; path?: string } | null>;
   /** The page and strip an open asked for, answered by `usePlaceRestore`. */
   pendingPage: RefObject<number | null>;
@@ -106,6 +155,12 @@ export type PdfDocumentSession = {
   restoreTick: number;
   /** Ask the restore to look again — a strip was parked on a page not yet laid out. */
   bumpRestore: () => void;
+  /** Switch synchronously to an already-open PDF by path; returns false if not loaded yet. */
+  activateOpenPath: (path: string, name?: string) => boolean;
+  /** Release a closed, detached, or deleted PDF from memory and the DOM. */
+  evictPath: (path: string) => void;
+  /** Keep open PDF display names in sync with library renames without remounting. */
+  syncOpenNames: (namesByPath: ReadonlyMap<string, string>) => void;
   openWithPicker: () => Promise<void>;
   openViaLibrary: (path: string | string[], name?: string) => Promise<boolean>;
   openFromPath: (path: string, name?: string, stillCurrent?: () => boolean) => Promise<void>;
@@ -122,6 +177,8 @@ export type PdfDocumentSession = {
 export function usePdfDocumentSession({
   layoutRef,
   zoomRef,
+  currentPageRef,
+  panRef,
   scrollerRef,
   fileInputRef,
   clearSearch,
@@ -129,16 +186,19 @@ export function usePdfDocumentSession({
   onClosed,
   setZoom,
   onImported,
+  onExistingTabActivated,
 }: PdfDocumentSessionOptions): PdfDocumentSession {
   const dispatch = useAppDispatch();
   const recents = useAppSelector(selectRecents);
   const recentsRef = useRef(recents);
   recentsRef.current = recents;
 
-  const [pdf, setDocument] = useState<LoadedPdf | null>(null);
+  const [pool, setPool] = useState<OpenPdfPool>(EMPTY_OPEN_PDF_POOL);
+  const poolRef = useRef<OpenPdfPool>(EMPTY_OPEN_PDF_POOL);
+  const nextDocSeq = useRef(0);
   const documentRef = useRef<LoadedPdf | null>(null);
   const openedFile = useRef<{ name: string; path?: string } | null>(null);
-  /** Bumped on every open, so a slower import cannot paint over a newer one. */
+  /** Bumped on every open or instant switch, so a slower import cannot paint over a newer one. */
   const openSeq = useRef(0);
   const pendingPage = useRef<number | null>(null);
   const pendingStrip = useRef<{ fracY: number } | null>(null);
@@ -149,10 +209,28 @@ export function usePdfDocumentSession({
   const [importDocument] = pdfDocumentApi.endpoints.importDocument.useMutation();
   const onImportedRef = useRef(onImported);
   onImportedRef.current = onImported;
+  const onExistingTabActivatedRef = useRef(onExistingTabActivated);
+  onExistingTabActivatedRef.current = onExistingTabActivated;
 
-  const setBusy = (value: boolean) => dispatch(busyChanged(value));
-  const setError = (message: string | null) => dispatch(errorReported(message));
-  const setSavedToast = (message: string) => dispatch(toastShown(message));
+  const commitPool = useCallback((next: OpenPdfPool) => {
+    if (next === poolRef.current) return;
+    poolRef.current = next;
+    setPool(next);
+  }, []);
+
+  // Release every open pdf.js document when the window itself unmounts.
+  useEffect(() => {
+    return () => {
+      const { evicted } = clearOpenPdfPool(poolRef.current);
+      poolRef.current = EMPTY_OPEN_PDF_POOL;
+      for (const entry of evicted) destroyLoadedPdf(entry.pdf);
+    };
+  }, []);
+
+  const setBusy = useCallback((value: boolean) => dispatch(busyChanged(value)), [dispatch]);
+  const setError = useCallback((message: string | null) => dispatch(errorReported(message)), [dispatch]);
+  const setSavedToast = useCallback((message: string) => dispatch(toastShown(message)), [dispatch]);
+
   /** Fold a document into the recents list, at the page it opens at. */
   const rememberOpen = useCallback(
     (name: string, path: string | undefined, page: number) => {
@@ -177,15 +255,176 @@ export function usePdfDocumentSession({
     if (place) dispatch(pdfPlaceRemembered({ path, place }));
   }, [dispatch, scrollerRef]);
 
+  const snapshotLeavingState = useCallback((): OpenPdfPatch => {
+    return {
+      zoom: zoomRef.current,
+      currentPage: currentPageRef.current,
+      pan: { ...panRef.current },
+    };
+  }, [currentPageRef, panRef, zoomRef]);
+
+  const scheduleFitWidth = useCallback(
+    (entryKey: string, loaded: LoadedPdf, fitWidth: boolean) => {
+      requestAnimationFrame(() => {
+        // Another PDF became active before this frame landed: leave this entry's
+        // zoom unsettled so fitting runs when the reader comes back to it.
+        if (poolRef.current.activeKey !== entryKey) return;
+        const scroller = scrollerRef.current;
+        const first = loaded.pages[0];
+        if (fitWidth && scroller && first) {
+          const widths = loaded.pages.slice(0, 2).map((page) => page.width);
+          const next = clamp(fitZoom(scroller.clientWidth, widths, layoutRef.current), MIN_ZOOM, MAX_ZOOM);
+          zoomRef.current = next;
+          setZoom(next);
+          commitPool(updateOpenPdf(poolRef.current, entryKey, { zoom: next }));
+        } else {
+          const entry = poolRef.current.entries.find((candidate) => candidate.key === entryKey);
+          if (entry && entry.zoom === null) {
+            commitPool(updateOpenPdf(poolRef.current, entryKey, { zoom: zoomRef.current }));
+          }
+        }
+        skipRestoreUntilZoom.current = false;
+        setRestoreTick((tick) => tick + 1);
+      });
+    },
+    [commitPool, layoutRef, scrollerRef, setZoom, zoomRef],
+  );
+
+  const activateOpenPath = useCallback(
+    (path: string, name?: string): boolean => {
+      const target = findOpenPdfByPath(poolRef.current, path);
+      if (!target) return false;
+      // Supersede any slower async load that may still be in flight.
+      openSeq.current += 1;
+      setBusy(false);
+      setError(null);
+
+      const resolvedName = name ?? target.name;
+      if (poolRef.current.activeKey === target.key) {
+        if (resolvedName !== target.name) {
+          commitPool(updateOpenPdf(poolRef.current, target.key, { name: resolvedName }));
+          openedFile.current = { name: resolvedName, path: target.path };
+          dispatch(
+            documentOpened({
+              path: target.path ?? null,
+              name: resolvedName,
+              pageCount: target.pdf.pages.length,
+            }),
+          );
+        }
+        return true;
+      }
+
+      // Snapshot the leaving document while its scroller is still active.
+      rememberLeavingPlace();
+      const leavingPatch = snapshotLeavingState();
+      const nextPool = activateOpenPdf(poolRef.current, target.key, {
+        leavingPatch,
+        targetPatch: resolvedName !== target.name ? { name: resolvedName } : undefined,
+      });
+      commitPool(nextPool);
+
+      documentRef.current = target.pdf;
+      openedFile.current = { name: resolvedName, path: target.path };
+      pendingPage.current = null;
+      pendingStrip.current = null;
+      pendingScroll.current = null;
+      skipRestoreUntilZoom.current = false;
+      panRef.current = { ...target.pan };
+
+      // Clear stage overlays, menus, and zoom anchors BEFORE updating zoom so
+      // `useScrollAnchor` never shifts the already-mounted scroller's offset.
+      onOpened(target.pdf);
+
+      dispatch(
+        documentOpened({
+          path: target.path ?? null,
+          name: resolvedName,
+          pageCount: target.pdf.pages.length,
+        }),
+      );
+      if (target.zoom !== null) {
+        zoomRef.current = target.zoom;
+        setZoom(target.zoom);
+      } else {
+        skipRestoreUntilZoom.current = true;
+        scheduleFitWidth(target.key, target.pdf, true);
+      }
+      dispatch(pageShown(spreadStart(target.currentPage, layoutRef.current)));
+      clearSearch();
+      dispatch(focusModeChanged(false));
+      rememberOpen(resolvedName, target.path, target.currentPage);
+      return true;
+    },
+    [
+      clearSearch,
+      commitPool,
+      dispatch,
+      layoutRef,
+      onOpened,
+      panRef,
+      rememberLeavingPlace,
+      rememberOpen,
+      scheduleFitWidth,
+      setBusy,
+      setError,
+      setZoom,
+      snapshotLeavingState,
+      zoomRef,
+    ],
+  );
+
+  const evictPath = useCallback(
+    (path: string) => {
+      if (!path) return;
+      const currentActive = activeOpenPdf(poolRef.current);
+      const wasActive = currentActive?.path === path;
+      if (wasActive) rememberLeavingPlace();
+      const { pool: nextPool, evicted } = removeOpenPdfByPath(poolRef.current, path);
+      if (!evicted) return;
+      commitPool(nextPool);
+      if (wasActive) {
+        documentRef.current = null;
+        openedFile.current = null;
+      }
+      destroyLoadedPdf(evicted.pdf);
+    },
+    [commitPool, rememberLeavingPlace],
+  );
+
+  const syncOpenNames = useCallback(
+    (namesByPath: ReadonlyMap<string, string>) => {
+      const next = syncOpenPdfNames(poolRef.current, namesByPath);
+      if (next === poolRef.current) return;
+      commitPool(next);
+      const active = activeOpenPdf(next);
+      if (active && openedFile.current && active.name !== openedFile.current.name) {
+        openedFile.current = { name: active.name, path: active.path };
+        dispatch(
+          documentOpened({
+            path: active.path ?? null,
+            name: active.name,
+            pageCount: active.pdf.pages.length,
+          }),
+        );
+      }
+    },
+    [commitPool, dispatch],
+  );
+
   const closePdf = useCallback(() => {
+    openSeq.current += 1;
     rememberLeavingPlace();
-    void documentRef.current?.document.cleanup();
+    const { pool: nextPool, evicted } = clearOpenPdfPool(poolRef.current);
+    commitPool(nextPool);
+    for (const entry of evicted) destroyLoadedPdf(entry.pdf);
     documentRef.current = null;
     openedFile.current = null;
     pendingPage.current = null;
     pendingStrip.current = null;
     pendingScroll.current = null;
-    setDocument(null);
+    skipRestoreUntilZoom.current = false;
+    panRef.current = NO_PAN;
     // The path is what the notes column, the badges and the detached window
     // display. Clearing the pages and leaving the path would keep the old
     // document on screen.
@@ -197,7 +436,7 @@ export function usePdfDocumentSession({
     // The band, its menu, the menus and the annotation pieces belong to the
     // viewer's stage, which is what `onClosed` puts away.
     onClosed();
-  }, [clearSearch, dispatch, onClosed, rememberLeavingPlace]);
+  }, [clearSearch, commitPool, dispatch, onClosed, panRef, rememberLeavingPlace]);
 
   const loadFromBytes = useCallback(
     async (
@@ -210,23 +449,48 @@ export function usePdfDocumentSession({
       setError(null);
       try {
         const loaded = await loadPdfFromBytes(bytes, sourceName);
-        // A newer open cleared the screen while this one was parsing. Drop the
-        // result instead of putting the old file back.
+        // A newer open or tab switch superseded this load while it was parsing.
         if (options.stillCurrent && !options.stillCurrent()) {
-          void loaded.document.cleanup();
+          destroyLoadedPdf(loaded);
           return;
         }
-        // The file still on screen is about to leave. Its line is read now, while
-        // its pages are still the ones in the scroller, and kept against its path.
+        // Snapshot the document still on screen before switching away from it.
         rememberLeavingPlace();
+        const leavingPatch = poolRef.current.activeKey ? snapshotLeavingState() : undefined;
+
         const prior = recentsRef.current.find((doc) =>
           options.path ? doc.path === options.path : !doc.path && doc.name === sourceName,
         );
         const saved = options.path ? selectPdfScrollPlace(store.getState(), options.path) : null;
         const targetPage = clamp(Math.round(saved?.page ?? prior?.page ?? 1), 1, loaded.pages.length);
-        void documentRef.current?.document.cleanup();
+        const shownPage = spreadStart(targetPage, layoutRef.current);
+        const entryKey = `doc-${++nextDocSeq.current}`;
+        const entry = createOpenPdfEntry({
+          key: entryKey,
+          pdf: loaded,
+          path: options.path,
+          name: sourceName,
+          zoom: fitWidth ? null : zoomRef.current,
+          currentPage: shownPage,
+          pan: NO_PAN,
+        });
+
+        const { pool: nextPool, evicted } = upsertOpenPdf(poolRef.current, entry, leavingPatch);
+        commitPool(nextPool);
+        for (const old of evicted) destroyLoadedPdf(old.pdf);
+
         documentRef.current = loaded;
         openedFile.current = { name: sourceName, path: options.path };
+        panRef.current = NO_PAN;
+        pendingPage.current = targetPage;
+        pendingStrip.current = null;
+        pendingScroll.current = saved;
+        skipRestoreUntilZoom.current = fitWidth;
+
+        // A band parked on the old document's strip means nothing here, and a
+        // page menu belongs to the page it was opened on.
+        onOpened(loaded);
+
         dispatch(
           documentOpened({
             path: options.path ?? null,
@@ -234,31 +498,12 @@ export function usePdfDocumentSession({
             pageCount: loaded.pages.length,
           }),
         );
-        pendingPage.current = targetPage;
-        pendingStrip.current = null;
-        pendingScroll.current = saved;
-        skipRestoreUntilZoom.current = fitWidth;
-        setDocument(loaded);
-        dispatch(pageShown(spreadStart(targetPage, layoutRef.current)));
+        dispatch(pageShown(shownPage));
         clearSearch();
         dispatch(focusModeChanged(false));
         rememberOpen(sourceName, options.path, targetPage);
-        // A band parked on the old document's strip means nothing here, and a
-        // page menu belongs to the page it was opened on.
-        onOpened(loaded);
 
-        requestAnimationFrame(() => {
-          const scroller = scrollerRef.current;
-          const first = loaded.pages[0];
-          if (fitWidth && scroller && first) {
-            const widths = loaded.pages.slice(0, 2).map((page) => page.width);
-            const next = clamp(fitZoom(scroller.clientWidth, widths, layoutRef.current), MIN_ZOOM, MAX_ZOOM);
-            zoomRef.current = next;
-            setZoom(next);
-          }
-          skipRestoreUntilZoom.current = false;
-          setRestoreTick((tick) => tick + 1);
-        });
+        scheduleFitWidth(entryKey, loaded, fitWidth);
       } catch (cause) {
         console.error(cause);
         setError(cause instanceof Error ? cause.message : "Could not open that PDF.");
@@ -268,11 +513,26 @@ export function usePdfDocumentSession({
         if (!options.stillCurrent || options.stillCurrent()) setBusy(false);
       }
     },
-    [clearSearch, dispatch, layoutRef, onOpened, rememberLeavingPlace, zoomRef, setZoom],
+    [
+      clearSearch,
+      commitPool,
+      dispatch,
+      layoutRef,
+      onOpened,
+      panRef,
+      rememberLeavingPlace,
+      rememberOpen,
+      scheduleFitWidth,
+      setBusy,
+      setError,
+      snapshotLeavingState,
+      zoomRef,
+    ],
   );
 
   const openFromPath = useCallback(
     async (path: string, name = fileNameFromPath(path), stillCurrent?: () => boolean) => {
+      if (activateOpenPath(path, name)) return;
       try {
         const bytes = await readFile(path);
         if (stillCurrent && !stillCurrent()) return;
@@ -285,26 +545,16 @@ export function usePdfDocumentSession({
         setError("That file is no longer available.");
       }
     },
-    [forgetRecent, loadFromBytes],
+    [activateOpenPath, forgetRecent, loadFromBytes, setBusy, setError],
   );
 
   /**
    * Open one or more PDFs by path through the library.
    *
-   * The backend copies each file once — under `<app data>/library/<sha256>.pdf`
-   * — and answers with the document that now owns each copy. The first copy's
-   * path is what the viewer reads. Every note is stored against its own copy, so
-   * moving or renaming a file the reader picked cannot break that document later.
-   *
-   * Returns whether a document ended up on screen, which is what callers that
-   * have something to do afterwards (the Library tab parking a strip) need to know:
-   * a legacy document's path changes during the open, so the caller cannot
-   * compare paths itself.
-   *
-   * The document already on screen stays up while the library answers. Taking it
-   * down first left a failed open with nothing on screen, and a tab for the PDF
-   * the reader was still in. The replacement happens when the new bytes are
-   * ready (`loadFromBytes`); a refusal leaves the current PDF where it was.
+   * If a single requested path is already open in this window (and already has
+   * its tab), switch to it immediately with zero backend call, disk read, or
+   * pdf.js reload. Otherwise import through the library, adopt tabs, and reuse
+   * any already-open library copy before reading bytes from disk.
    */
   const openViaLibrary = useCallback(
     async (sourcePath: string | string[], name?: string): Promise<boolean> => {
@@ -314,6 +564,18 @@ export function usePdfDocumentSession({
       if (sourcePaths.length === 0) return false;
       // A display name only belongs to a single open. A batch takes each file's name.
       const singleName = sourcePaths.length === 1 ? name : undefined;
+
+      // Fast path: already open in memory and already represented in the tab strip.
+      if (sourcePaths.length === 1) {
+        const onlyPath = sourcePaths[0]!;
+        const existingTab = store.getState().pdfTabs.tabs.find((tab) => tab.path === onlyPath);
+        if (existingTab && findOpenPdfByPath(poolRef.current, onlyPath)) {
+          dispatch(tabActivated(existingTab.documentId));
+          onExistingTabActivatedRef.current?.();
+          return activateOpenPath(onlyPath, singleName ?? existingTab.name);
+        }
+      }
+
       const seq = ++openSeq.current;
       const stillCurrent = () => openSeq.current === seq;
       setBusy(true);
@@ -343,6 +605,7 @@ export function usePdfDocumentSession({
         // the pages; only the notes are out of reach, and the toast says so.
         console.error(cause);
         setSavedToast("Notes are unavailable right now; opened the file directly.");
+        if (activateOpenPath(sourcePaths[0]!, singleName)) return true;
         await openFromPath(sourcePaths[0]!, singleName, stillCurrent);
         return stillCurrent() && openedFile.current?.path === sourcePaths[0];
       }
@@ -362,10 +625,13 @@ export function usePdfDocumentSession({
         return false;
       }
       onImportedRef.current?.(documents);
+      if (activateOpenPath(document.file_path, document.name)) {
+        return true;
+      }
       await openFromPath(document.file_path, document.name, stillCurrent);
       return stillCurrent() && openedFile.current?.path === document.file_path;
     },
-    [forgetRecent, importDocument, openFromPath],
+    [activateOpenPath, dispatch, forgetRecent, importDocument, openFromPath, setBusy, setError, setSavedToast],
   );
 
   const openWithPicker = useCallback(async () => {
@@ -387,7 +653,7 @@ export function usePdfDocumentSession({
       console.error(cause);
       setError(cause instanceof Error ? cause.message : "File dialog failed.");
     }
-  }, [openViaLibrary]);
+  }, [fileInputRef, openViaLibrary, setError]);
 
   const onHtmlFiles = useCallback(
     async (files: File[]) => {
@@ -411,8 +677,14 @@ export function usePdfDocumentSession({
     },
     [loadFromBytes, openViaLibrary],
   );
+
+  const activeEntry = activeOpenPdf(pool);
+
   return {
-    pdf,
+    pdf: activeEntry?.pdf ?? null,
+    openDocs: pool.entries,
+    activeKey: pool.activeKey,
+    activeName: activeEntry?.name ?? null,
     documentRef,
     openedFile,
     pendingPage,
@@ -421,6 +693,9 @@ export function usePdfDocumentSession({
     skipRestoreUntilZoom,
     restoreTick,
     bumpRestore: () => setRestoreTick((tick) => tick + 1),
+    activateOpenPath,
+    evictPath,
+    syncOpenNames,
     openWithPicker,
     openViaLibrary,
     openFromPath,

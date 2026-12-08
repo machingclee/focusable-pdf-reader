@@ -1,25 +1,16 @@
 /**
- * The pages rail: every page of the open document down the left side, with the
+ * The pages rail: every page of each open document down the left side, with the
  * page the reader is on marked, plus the backend's status line at its foot.
  *
- * Closed, the column is gone. ⌘B brings it back — the rail alone: the documents
- * overlay is raised from Open PDF in the title strip, which charges this chord
- * nothing.
- *
- * The backend status closes this column instead of sitting in a bar of its own:
- * the rail already runs the window's full height, and a row across the bottom
- * cost the page 30px of its own.
- *
- * Which page is marked, whether the rail is open and how wide it is are all the
- * viewer slice's, read here and written here: a drag on the rail's seam is this
- * component's own business, and the page it sends the reader to is a viewer
- * command.
+ * Like `PDFPages`, every open PDF keeps its own thumbnail rail mounted so
+ * switching tabs shows rendered thumbnails immediately without re-painting or
+ * losing the rail's scroll position.
  */
-import { useRef, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useRef, type PointerEvent as ReactPointerEvent } from "react";
 import { BackendStatusChip } from "../BackendStatusBar";
 import { ThumbnailView } from "../pdf-page/ThumbnailView";
-import { sameSpread } from "../../pageLayout";
-import type { LoadedPage } from "../../pdf";
+import { sameSpread, type PageLayout } from "../../pageLayout";
+import type { OpenPdfEntry } from "../../openPdfPool";
 import { useAppDispatch, useAppSelector } from "../../store/hooks";
 import {
   railWidthChanged,
@@ -38,16 +29,52 @@ import { useViewerCommands } from "../app/viewerCommands";
 const RAIL_CHROME = 42;
 
 export type ThumbnailRailProps = {
-  pages: LoadedPage[];
-  /** Bumped into every thumb's key, so another document's rail is a new rail. */
-  sourceName: string;
+  openDocs: readonly OpenPdfEntry[];
+  activeKey: string | null;
 };
 
-export function PDFThumbnailRail({ pages, sourceName }: ThumbnailRailProps) {
+const PdfThumbnailPane = memo(function PdfThumbnailPane({
+  entry,
+  paneActive,
+  currentPage,
+  layout,
+  thumbWidth,
+  onSelect,
+}: {
+  entry: OpenPdfEntry;
+  paneActive: boolean;
+  currentPage: number;
+  layout: PageLayout;
+  thumbWidth: number;
+  onSelect: (index: number) => void;
+}) {
+  return (
+    <nav
+      className={paneActive ? "thumbs" : "thumbs is-inactive"}
+      aria-label="Page thumbnails"
+      aria-hidden={!paneActive || undefined}
+      inert={!paneActive || undefined}
+    >
+      {entry.pdf.pages.map((page) => (
+        <ThumbnailView
+          key={`${entry.key}-thumb-${page.index}`}
+          page={page}
+          width={thumbWidth}
+          active={sameSpread(page.index, currentPage, layout)}
+          lead={page.index === currentPage}
+          paneActive={paneActive}
+          onSelect={onSelect}
+        />
+      ))}
+    </nav>
+  );
+});
+
+export function PDFThumbnailRail({ openDocs, activeKey }: ThumbnailRailProps) {
   const dispatch = useAppDispatch();
   const open = useAppSelector(selectRailOpen);
   const width = useAppSelector(selectRailWidth);
-  const currentPage = useAppSelector(selectCurrentPage);
+  const viewerCurrentPage = useAppSelector(selectCurrentPage);
   const layout = useAppSelector(selectPageLayout);
   const pdfDarkMode = useAppSelector(selectPdfDarkMode);
   const { goToPage } = useViewerCommands();
@@ -82,22 +109,26 @@ export function PDFThumbnailRail({ pages, sourceName }: ThumbnailRailProps) {
     handle.addEventListener("pointercancel", onUp);
   };
 
-  if (!open) return null;
+  if (!open || activeKey === null) return null;
 
   return (
     <aside className={pdfDarkMode ? "thumbs-pane is-dark" : "thumbs-pane"} ref={paneRef} style={{ width }}>
-      <nav className="thumbs" aria-label="Page thumbnails">
-        {pages.map((page) => (
-          <ThumbnailView
-            key={`${sourceName}-thumb-${page.index}`}
-            page={page}
-            width={thumbWidth}
-            active={sameSpread(page.index, currentPage, layout)}
-            lead={page.index === currentPage}
-            onSelect={goToPage}
-          />
-        ))}
-      </nav>
+      <div className="thumbs-stack">
+        {openDocs.map((entry) => {
+          const paneActive = entry.key === activeKey;
+          return (
+            <PdfThumbnailPane
+              key={entry.key}
+              entry={entry}
+              paneActive={paneActive}
+              currentPage={paneActive ? viewerCurrentPage : entry.currentPage}
+              layout={layout}
+              thumbWidth={thumbWidth}
+              onSelect={goToPage}
+            />
+          );
+        })}
+      </div>
       <div className="rail-status">
         <BackendStatusChip compact />
       </div>

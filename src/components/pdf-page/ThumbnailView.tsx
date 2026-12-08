@@ -24,6 +24,7 @@ export const ThumbnailView = memo(function ThumbnailView({
   page,
   active,
   lead = false,
+  paneActive = true,
   width,
   onSelect,
 }: {
@@ -31,6 +32,8 @@ export const ThumbnailView = memo(function ThumbnailView({
   active: boolean;
   /** The page the counter names. Only this thumb scrolls the rail. */
   lead?: boolean;
+  /** Whether this thumbnail's PDF is the currently visible tab. */
+  paneActive?: boolean;
   width: number;
   onSelect: (index: number) => void;
 }) {
@@ -39,6 +42,9 @@ export const ThumbnailView = memo(function ThumbnailView({
   const [shouldRender, setShouldRender] = useState(false);
   /** In the band around the rail, two-way: it paints on the way in, releases on the way out. */
   const [near, setNear] = useState(false);
+  const paneActiveRef = useRef(paneActive);
+  paneActiveRef.current = paneActive;
+  const wasLeadRef = useRef(false);
   const scale = width / page.width;
 
   useEffect(() => {
@@ -54,22 +60,24 @@ export const ThumbnailView = memo(function ThumbnailView({
   }, []);
 
   useEffect(() => {
+    if (!paneActive) return;
     if (near) setShouldRender(true);
-  }, [near]);
+  }, [near, paneActive]);
 
   useEffect(() => {
+    if (!paneActive) return;
     if (near) return;
     setShouldRender(false);
-  }, [near]);
+  }, [near, paneActive]);
 
   useEffect(() => {
     if (!shouldRender) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     // Thumbs are the last thing admitted: after every page render and every layer, and
-    // only once the scroll has gone quiet.
+    // only once the scroll has gone quiet. Inactive tabs sit behind everything active.
     const task = renderPageToCanvas(page.pdfPage, canvas, scale, () =>
-      2_000 + distanceFromReader(page.index),
+      paneActiveRef.current ? 2_000 + distanceFromReader(page.index) : 20_000 + page.index,
     );
     return () => task.cancel();
   }, [page, scale, shouldRender]);
@@ -88,9 +96,12 @@ export const ThumbnailView = memo(function ThumbnailView({
   }, [shouldRender]);
 
   useEffect(() => {
-    if (!lead) return;
+    const wasLead = wasLeadRef.current;
+    wasLeadRef.current = lead;
+    if (!lead || !paneActive) return;
+    if (wasLead) return;
     buttonRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [lead]);
+  }, [lead, paneActive]);
 
   return (
     <button

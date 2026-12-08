@@ -29,6 +29,7 @@ import appReducer from "../src/store/slices/appSlice";
 import viewerReducer from "../src/store/slices/viewerSlice";
 import searchReducer from "../src/store/slices/searchSlice";
 import { pageShown, pdfDarkModeToggled } from "../src/store/slices/viewerSlice";
+import { createOpenPdfEntry, type OpenPdfEntry } from "../src/openPdfPool";
 
 /** What the column handed the page component, one entry per page, per render. */
 let recorded: Array<Record<string, unknown>> = [];
@@ -82,7 +83,7 @@ const LONG_PAGES = Array.from({ length: 40 }, (_, at) => ({
 const LONG_PDF = { sourceName: "long.pdf", document: {} as never, pages: LONG_PAGES } as never;
 
 /** The column's props, made once: what it is given must be what it hands down. */
-const SCROLLER = { current: null };
+const registerScroller = () => {};
 const LINK_ACTIONS = { current: {} as never };
 const onStroke = () => {};
 const onHighlightMenu = () => {};
@@ -106,9 +107,21 @@ const MARKS = [
   { page: 3, x0: 10, x1: 90, y: 20, size: 12 },
 ];
 
+function entryFor(pdf: object, key = "doc-1", overrides: Partial<OpenPdfEntry> = {}): OpenPdfEntry {
+  return createOpenPdfEntry({
+    key,
+    pdf: pdf as never,
+    path: `/lib/${key}.pdf`,
+    name: (pdf as { sourceName: string }).sourceName,
+    zoom: overrides.zoom ?? 1,
+    currentPage: overrides.currentPage ?? 1,
+  });
+}
+
 const COLUMN = {
-  pdf: PDF,
-  scrollerRef: SCROLLER,
+  openDocs: [entryFor(PDF)],
+  activeKey: "doc-1",
+  registerScroller,
   highlights: { marks: MARKS, penDown: false, onStroke, onMenu: onHighlightMenu },
   annotations: {
     ofPage: annotationsOfPage,
@@ -130,7 +143,13 @@ function renderColumn(store: Store, pdf: object = PDF) {
   recorded = [];
   renderToStaticMarkup(
     <Provider store={store}>
-      <PDFPages {...({ ...(COLUMN as object), pdf } as object)} />
+      <PDFPages
+        {...({
+          ...(COLUMN as object),
+          openDocs: [entryFor(pdf)],
+          activeKey: "doc-1",
+        } as object)}
+      />
     </Provider>,
   );
   return recorded;
@@ -234,7 +253,7 @@ describe("PDFPages props", () => {
   test("toggling dark mode marks the pages column with is-dark", () => {
     const lightHtml = renderToStaticMarkup(
       <Provider store={store}>
-        <PDFPages {...({ ...(COLUMN as object), pdf: PDF } as object)} />
+        <PDFPages {...({ ...(COLUMN as object) } as object)} />
       </Provider>,
     );
     expect(lightHtml).toContain('class="pages"');
@@ -243,9 +262,44 @@ describe("PDFPages props", () => {
     store.dispatch(pdfDarkModeToggled());
     const darkHtml = renderToStaticMarkup(
       <Provider store={store}>
-        <PDFPages {...({ ...(COLUMN as object), pdf: PDF } as object)} />
+        <PDFPages {...({ ...(COLUMN as object) } as object)} />
       </Provider>,
     );
     expect(darkHtml).toContain('class="pages is-dark"');
+  });
+
+  test("keeps inactive open PDFs mounted with their own zoom and reading page", () => {
+    store.dispatch(pageShown(2));
+    const activeEntry = entryFor(PDF, "doc-active", { zoom: 1, currentPage: 2 });
+    const inactiveEntry = entryFor(LONG_PDF, "doc-inactive", { zoom: 1.5, currentPage: 25 });
+
+    // Record every page render across both panes by clearing dedup on page index alone.
+    const allProps: Array<Record<string, unknown>> = [];
+    rendered = new Set();
+    recorded = [];
+    const html = renderToStaticMarkup(
+      <Provider store={store}>
+        <PDFPages
+          {...({
+            ...(COLUMN as object),
+            openDocs: [activeEntry, inactiveEntry],
+            activeKey: "doc-active",
+          } as object)}
+        />
+      </Provider>,
+    );
+    allProps.push(...recorded);
+
+    // Both scrollers stay mounted; only the inactive one carries `is-inactive`.
+    expect(html).toContain('class="scroller"');
+    expect(html).toContain('class="scroller is-inactive"');
+    // Inactive PDF's page 25 uses its own saved currentPage (25) and zoom (1.5),
+    // not the active PDF's page (2) or zoom (1).
+    const inactivePage25 = at(allProps, 25);
+    expect(inactivePage25.active).toBe(false);
+    expect(inactivePage25.renderZoom).toBe(1.5);
+    expect(inactivePage25.lookahead).toBe(true);
+    expect(inactivePage25.retain).toBe(true);
+    expect(inactivePage25.marks).toHaveLength(0);
   });
 });

@@ -32,7 +32,7 @@ import {
   type PdfLinkActions,
 } from "../../pdf";
 import type { SearchBox } from "../../search";
-import { bindPageHighlightDraft } from "../../pageHighlightDraft";
+import { bindPageHighlightDraft, unbindPageHighlightDraft } from "../../pageHighlightDraft";
 import {
   MARK_HIT_SLACK_PX,
   markAtPoint,
@@ -76,6 +76,7 @@ const PAGE_NEAR_WINDOW = "1200px 800px";
 export const PdfPageView = memo(function PdfPageView({
   page,
   renderZoom,
+  active = true,
   lookahead = false,
   retain = true,
   hits,
@@ -98,6 +99,14 @@ export const PdfPageView = memo(function PdfPageView({
 }: {
   page: LoadedPage;
   renderZoom: number;
+  /**
+   * Whether this page's PDF is the currently visible tab.
+   *
+   * Inactive PDFs stay mounted so switching back is instant: while inactive,
+   * neither the render latch nor the release latch changes, so already-painted
+   * canvases and layers stay intact and no background renders start.
+   */
+  active?: boolean;
   /**
    * The column's lookahead has this page in it: the reader is a few pages away, and
    * the bitmap should be ready by the time the window reaches it.
@@ -198,6 +207,9 @@ export const PdfPageView = memo(function PdfPageView({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textLayerRef = useRef<HTMLDivElement>(null);
   const annotationLayerRef = useRef<HTMLDivElement>(null);
+  const highlightDraftRef = useRef<HTMLDivElement>(null);
+  const activeRef = useRef(active);
+  activeRef.current = active;
   /**
    * Whether this page holds a bitmap, a text layer and a link layer right now.
    *
@@ -224,10 +236,12 @@ export const PdfPageView = memo(function PdfPageView({
   /* Painting: the column's lookahead asks for the bitmap before the scroll needs it,
      and the band around the window is the floor under that plan. Together they are the
      whole of the difference between a page that is there when it arrives and one that
-     fills in. */
+     fills in. Inactive PDFs hold their current latch steady so hidden tabs never steal
+     render slots or drop painted bitmaps. */
   useEffect(() => {
+    if (!active) return;
     if (lookahead || near) setShouldRender(true);
-  }, [lookahead, near]);
+  }, [active, lookahead, near]);
 
   /* Giving back: past the retaining window, and not in the band around the window, the
      page becomes what it was before it was ever reached. Nothing in the reader's way is
@@ -235,9 +249,18 @@ export const PdfPageView = memo(function PdfPageView({
      page says, which covers the frame a jump spends before it lands (see
      `PAGE_NEAR_WINDOW`). */
   useEffect(() => {
+    if (!active) return;
     if (retain || near) return;
     setShouldRender(false);
-  }, [retain, near]);
+  }, [active, retain, near]);
+
+  useEffect(() => {
+    if (!active) return;
+    const node = highlightDraftRef.current;
+    if (!node) return;
+    bindPageHighlightDraft(page.index, node);
+    return () => unbindPageHighlightDraft(page.index, node);
+  }, [active, page.index]);
 
   useEffect(() => {
     const node = wrapRef.current;
@@ -264,7 +287,11 @@ export const PdfPageView = memo(function PdfPageView({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const task = renderPageToCanvas(page.pdfPage, canvas, renderZoom, () =>
-      nearRef.current ? -2 : distanceFromReader(page.index),
+      !activeRef.current
+        ? 10_000 + page.index
+        : nearRef.current
+          ? -2
+          : distanceFromReader(page.index),
     );
     return () => task.cancel();
   }, [page, renderZoom, shouldRender]);
@@ -274,7 +301,11 @@ export const PdfPageView = memo(function PdfPageView({
     const container = textLayerRef.current;
     if (!container) return;
     const task = renderPageTextLayer(page.pdfPage, container, page.textContent, () =>
-      nearRef.current ? -1 : 1_000 + distanceFromReader(page.index),
+      !activeRef.current
+        ? 11_000 + page.index
+        : nearRef.current
+          ? -1
+          : 1_000 + distanceFromReader(page.index),
     );
     return () => task.cancel();
   }, [page, shouldRender]);
@@ -284,7 +315,11 @@ export const PdfPageView = memo(function PdfPageView({
     const container = annotationLayerRef.current;
     if (!container) return;
     const task = renderPageAnnotationLayer(page.pdfPage, container, linkActionsRef, () =>
-      nearRef.current ? -1 : 1_000 + distanceFromReader(page.index),
+      !activeRef.current
+        ? 11_000 + page.index
+        : nearRef.current
+          ? -1
+          : 1_000 + distanceFromReader(page.index),
     );
     return () => task.cancel();
   }, [page, shouldRender, linkActionsRef]);
@@ -466,7 +501,7 @@ export const PdfPageView = memo(function PdfPageView({
         ))}
         <div
           className="page-highlight"
-          ref={(node) => bindPageHighlightDraft(page.index, node)}
+          ref={highlightDraftRef}
           hidden
         />
       </div>

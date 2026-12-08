@@ -85,6 +85,8 @@ export type BandLayoutOptions = {
   trigger: {
     focusMode: boolean;
     pdfOpen: boolean;
+    /** Active open PDF key so switching tabs re-binds scroll and re-places badges. */
+    docKey: string | null;
     stripCount: number;
     /** The stage's measured size. */
     stage: { width: number; height: number };
@@ -273,6 +275,7 @@ export function useBandLayout({
   }, [
     layoutBadges,
     layoutBand,
+    trigger.docKey,
     trigger.focusMode,
     trigger.layout,
     trigger.pdfOpen,
@@ -294,7 +297,7 @@ export function useBandLayout({
     };
     scroller.addEventListener("scroll", onScroll, { passive: true });
     return () => scroller.removeEventListener("scroll", onScroll);
-  }, [layoutBadges, layoutBand, scrollerRef, trigger.focusMode, trigger.stripCount]);
+  }, [layoutBadges, layoutBand, scrollerRef, trigger.docKey, trigger.focusMode, trigger.stripCount]);
 
   return { layoutOverlays, layoutBand, layoutBadges };
 }
