@@ -32,6 +32,7 @@ import rehypeRaw from "rehype-raw";
 import rehypeHighlight from "rehype-highlight";
 import rehypeKatex from "rehype-katex";
 import rehypeStringify from "rehype-stringify";
+import { remarkDisplayMath } from "./markdown/remarkDisplayMath";
 import { markdownText, noteSummary } from "./notesText";
 import {
   annotationFontPt,
@@ -134,6 +135,7 @@ const noteProcessor = unified()
   .use(remarkParse)
   .use(remarkGfm)
   .use(remarkMath)
+  .use(remarkDisplayMath)
   .use(remarkRehype, { allowDangerousHtml: true })
   .use(rehypeRaw)
   .use(rehypeHighlight)
@@ -363,8 +365,13 @@ type Group = {
   strips: Note[];
 };
 
-/** KaTeX's stylesheet and fonts, the export's one network dependency. */
-const KATEX_STYLESHEET = "https://cdn.jsdelivr.net/npm/katex@0/dist/katex.min.css";
+/**
+ * KaTeX's stylesheet and fonts, the export's one network dependency.
+ * Pinned to 0.16 to match `rehype-katex`'s `katex@^0.16.0` markup — KaTeX 0.19+
+ * prefixed `.base`, `.strut`, `.sizing`, etc. with `katex-`, which leaves 0.16
+ * markup unstyled and collapses formula heights.
+ */
+const KATEX_STYLESHEET = "https://cdn.jsdelivr.net/npm/katex@0.16/dist/katex.min.css";
 
 /**
  * A folder icon, inline so the file needs no image of its own.
@@ -1391,7 +1398,7 @@ const EXPORT_CSS = `${notePalette(":root")}    * { box-sizing: border-box; }
     }
     .ann-ref-body :is(p, ul, ol, blockquote, pre, table) { margin: 0.35em 0; }
     .ann-ref-body .katex { font-size: 1em; }
-    .ann-ref-body .katex-display { margin: 0.35em 0; overflow-x: auto; }
+    .ann-ref-body .katex-display { margin: 0.35em 0; overflow-x: auto; overflow-y: hidden; padding: 0.15em 0; }
     /* A reference the file cannot answer keeps the shape of the one that can: the
        same pill, dashed, so it reads as the same thing with less to say rather
        than as a break in the note. */
@@ -1540,7 +1547,7 @@ const EXPORT_CSS = `${notePalette(":root")}    * { box-sizing: border-box; }
 
     /* KaTeX, when the note has math */
     .markdown-body .katex { font-size: 1.05em; }
-    .markdown-body .katex-display { margin: 0.8em 0; overflow-x: auto; overflow-y: hidden; }
+    .markdown-body .katex-display { margin: 0.8em 0; overflow-x: auto; overflow-y: hidden; padding: 0.15em 0; }
 
     /* ── The end of the document ──────────────────────────────────────── */
     .notes-empty { margin: 40px 0; color: var(--ink-faint); }

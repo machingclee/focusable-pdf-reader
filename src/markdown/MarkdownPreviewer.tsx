@@ -58,6 +58,7 @@ import {
 } from "../components/NoteReference";
 import { noteImagePath, noteImageSrc, useImagesDir } from "./noteImages";
 import { ResizableImage } from "./ResizableImage";
+import { remarkDisplayMath } from "./remarkDisplayMath";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -720,7 +721,7 @@ export function MarkdownPreviewer({
       ],
     [searchHighlightPlugin],
   );
-  const remarkPlugins = useMemo(() => [remarkGfm, remarkMath], []);
+  const remarkPlugins = useMemo(() => [remarkGfm, remarkMath, remarkDisplayMath], []);
 
   const tocReady = tocAvailable && headings.length > 0;
   // A manual hide wins over the scroll-out rule. The list stays closed until

@@ -75,6 +75,7 @@ import { ContextMenu } from "./ContextMenu";
 import { ImageResizeProvider, NoteImage } from "../markdown/NoteImage";
 import { NoteLink } from "../markdown/NoteLink";
 import { replaceImageWidth } from "../markdown/noteImages";
+import { remarkDisplayMath } from "../markdown/remarkDisplayMath";
 import type { HastNode } from "../markdown/toc";
 import { StripThumbnail } from "./StripThumbnail";
 // The math in a nested note needs the same stylesheet the note itself does.
@@ -487,7 +488,7 @@ function NoteRefBody({
   pdfDocumentId: number;
   markdown: string;
 }) {
-  const remarkPlugins = useMemo(() => [remarkGfm, remarkMath], []);
+  const remarkPlugins = useMemo(() => [remarkGfm, remarkMath, remarkDisplayMath], []);
   const rehypePlugins = useMemo(
     () => [rehypeKatex, rehypeNoteReferences, rehypeAnnotationReferences],
     [],

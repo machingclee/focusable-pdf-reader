@@ -29,6 +29,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeKatex from "rehype-katex";
+import { remarkDisplayMath } from "../markdown/remarkDisplayMath";
 import { rehypeNoteReferences } from "../noteReference";
 import { rehypeAnnotationReferences } from "../annotationReference";
 import { ImageResizeProvider } from "../markdown/NoteImage";
@@ -79,7 +80,7 @@ const MarkdownNote = memo(
      */
     onNoteWidthChange?: ((noteId: number, width: number | null) => void) | null;
   }) {
-    const remarkPlugins = useMemo(() => [remarkGfm, remarkMath], []);
+    const remarkPlugins = useMemo(() => [remarkGfm, remarkMath, remarkDisplayMath], []);
     // The two reference passes both rewrite the tree this pipeline has already
     // built, so a note that points at another note or at a pin reads the same in a
     // card as in the editor's preview.

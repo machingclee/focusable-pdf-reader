@@ -50,6 +50,7 @@ import { annotationApi } from "../../store/api/annotationApi";
 import { annotationReferenceIdOf, annotationReferenceIsBlock } from "../../annotationReference";
 import { NoteImage } from "../../markdown/NoteImage";
 import { NoteLink } from "../../markdown/NoteLink";
+import { remarkDisplayMath } from "../../markdown/remarkDisplayMath";
 import { useNoteScope } from "../noteScope";
 import type { HastNode } from "../../markdown/toc";
 
@@ -65,7 +66,7 @@ const CHIP_CHARS = 90;
  * reference inside a pin's writing that pointed back at the pin would be a chain
  * this card must not follow. Those stay the characters the reader typed.
  */
-const WRITING_REMARK_PLUGINS = [remarkGfm, remarkMath];
+const WRITING_REMARK_PLUGINS = [remarkGfm, remarkMath, remarkDisplayMath];
 const WRITING_REHYPE_PLUGINS = [rehypeKatex];
 const WRITING_COMPONENTS = { img: NoteImage, a: NoteLink } as unknown as Components;
 

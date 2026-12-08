@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { buildNotesHtml, escapeHtml, renderNoteMarkdown } from "../src/notesHtml";
 import { ANNOTATION_INK } from "../src/annotation";
 import type { Annotation, Note, NoteFolderWithNotes } from "../src/types/dto";
@@ -83,7 +84,20 @@ describe("renderNoteMarkdown", () => {
   });
 
   test("renders math through KaTeX", () => {
-    expect(renderNoteMarkdown("$x^2 + y^2$")).toContain('class="katex');
+    const html = renderNoteMarkdown("$$\\int_a^b f(x)\\,dx$$");
+    expect(html).toContain('class="katex');
+
+    // The KaTeX stylesheet imported by the app must style the structural classes
+    // emitted by `rehype-katex` (KaTeX 0.19+ renamed `.strut`/`.base`/`.sizing`
+    // to `.katex-*`, which left 0.16 markup without strut height and clipped tall math).
+    const katexCss = readFileSync(require.resolve("katex/dist/katex.min.css"), "utf8");
+    const usesPrefixedClasses = html.includes('class="katex-strut"');
+    const strutClass = usesPrefixedClasses ? ".katex .katex-strut" : ".katex .strut";
+    const baseClass = usesPrefixedClasses ? ".katex .katex-base" : ".katex .base";
+    const sizingClass = usesPrefixedClasses ? ".katex .katex-sizing" : ".katex .sizing";
+    expect(katexCss).toContain(strutClass);
+    expect(katexCss).toContain(baseClass);
+    expect(katexCss).toContain(sizingClass);
   });
 
   test("highlights fenced code", () => {
@@ -469,7 +483,7 @@ describe("buildNotesHtml", () => {
       folders: [folder(1, "Read", [strip(11, 12, "$e = mc^2$")])],
       unfiled: [],
     });
-    expect(withMath).toContain("katex.min.css");
+    expect(withMath).toContain("katex@0.16/dist/katex.min.css");
 
     const without = buildNotesHtml({
       ...plain,
