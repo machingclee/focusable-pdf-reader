@@ -418,17 +418,21 @@ html[data-os="windows"] .titlebar-right:has(.window-controls) {
   white-space: nowrap;
 }
 
-/* One row, always. `nowrap` plus shrinking children is what keeps every
-   cluster on that single line; see the `flex` rules below for where the
-   slack is actually taken (the two range sliders and the recents picker).
+/* One row, always. Two equal flexible side tracks centre `.toolbar-main` in
+   the full row width regardless of the right-pinned notes toggle (`Notes of
+   this PDF`), while `minmax(max-content, 1fr)` on the right keeps the toggle
+   clear and `minmax(0, auto)` lets the middle group yield only when the row
+   genuinely runs out of room — the same symmetric grid `.titlebar` uses above
+   it. See the `flex` rules inside `.toolbar-main` for where slack is taken if
+   the row is squeezed.
 
    The row is the window's second drag surface (`data-tauri-drag-region="deep"`
    in `App`); how it answers the pointer is the joint rule below. */
 .toolbar {
-  display: flex;
-  flex-wrap: nowrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(max-content, 1fr);
   align-items: center;
-  gap: 6px;
+  column-gap: 6px;
   /* One row height for both tabs, rather than whatever this row's controls add
      up to.
    *
@@ -470,29 +474,25 @@ html[data-os="windows"] .titlebar-right:has(.window-controls) {
 /* The row has no vertical padding, so without this the buttons would touch its
    top and bottom edges. A small block margin gives them the breathing room — and
    is what a button adds to the row's height, since the row keeps a height of its
-   own (see `.toolbar`).
-   `margin-block`, not `margin: 3px 0` — the shorthand would reset the horizontal
-   margin too and silently cancel the `margin-left: auto` that pins the notes
-   toggle to the right edge. */
+   own (see `.toolbar`). */
 .toolbar button {
   margin-block: 3px;
 }
 
 /* A row's controls, as one centred group (see `PdfToolbar` and the Library's).
-   It takes the row's slack and divides it evenly either side of the clusters,
-   which is what centres them; without it a row is a left-aligned run of pills
-   with the whole right half of the window empty behind them — and the PDF row,
-   whose Open PDF button used to anchor its start, is the one that showed it.
-   Both rows use it, so the chrome does not step as the tab changes.
-   In the PDF row the notes toggle is deliberately outside it: that control opens
-   a column docked to the window's right edge, so it stays at that edge, and the
-   group is centred in the room the toggle leaves. */
+   Pinned to the middle track of `.toolbar`'s symmetric grid so it stays
+   horizontally centred in the full row width regardless of whether the
+   right-edge notes toggle is present or how wide its label is. Both tabs use
+   the same centred track, so the chrome does not step as the tab changes. */
 .toolbar-main {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: center;
   display: flex;
-  flex: 1 1 auto;
   align-items: center;
   justify-content: center;
   min-width: 0;
+  max-width: 100%;
   gap: 6px;
 }
 
@@ -5605,15 +5605,17 @@ body.is-resizing-note * {
 
 /* ─── Docked "Notes of this PDF" panel ──────────────────────────────────── */
 
-/* Standalone, pushed to the right end of the toolbar by `margin-left: auto`.
-   The border is its own because it is no longer inside a cluster that would
-   draw one around it. */
+/* Standalone, pinned to the right track of `.toolbar`'s symmetric grid so the
+   centred controls stay fixed at the row's centre regardless of this button's
+   width. The border is its own because it is no longer inside a cluster that
+   would draw one around it. */
 .notes-toggle {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex: 0 0 auto;
-  margin-left: auto;
   /* The same 5px block padding as the row's other pills (see `button.ghost`). */
   padding: 5px 10px;
   border-color: var(--line);
