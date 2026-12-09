@@ -49,6 +49,7 @@ mock.module("../src/components/pdf-page/PdfPageView", () => ({
 }));
 
 const { PDFPages } = await import("../src/components/pdf-page/PDFPages");
+const { ViewerStage } = await import("../src/components/stage/ViewerStage");
 
 function makeStore() {
   return configureStore({
@@ -266,6 +267,48 @@ describe("PDFPages props", () => {
       </Provider>,
     );
     expect(darkHtml).toContain('class="pages is-dark"');
+  });
+
+  test("marks ViewerStage with data-dark in PDF dark mode so focus borders dim without disturbing stage classes", () => {
+    const baseStageProps = {
+      stageRef: { current: null },
+      onPointerDown: () => { },
+      onPointerMove: () => { },
+      onPointerLeave: () => { },
+      onDoubleClick: () => { },
+      onContextMenu: () => { },
+      search: null,
+      pages: COLUMN as Parameters<typeof ViewerStage>[0]["pages"],
+      remarks: null,
+      focus: {
+        blur: 5,
+        overlayRef: { current: null },
+        onWheel: () => { },
+        onEdgeResize: () => () => { },
+      },
+      selectBandRef: { current: null },
+      stripMenu: null,
+      pageMenu: null,
+      annotations: { draft: null, menu: null },
+      highlightMenu: null,
+    };
+
+    const lightHtml = renderToStaticMarkup(
+      <Provider store={store}>
+        <ViewerStage {...baseStageProps} dark={false} />
+      </Provider>,
+    );
+    expect(lightHtml).toContain('<div class="stage">');
+    expect(lightHtml).not.toContain("data-dark");
+    expect(lightHtml).toContain('class="focus-band"');
+
+    const darkHtml = renderToStaticMarkup(
+      <Provider store={store}>
+        <ViewerStage {...baseStageProps} dark={true} />
+      </Provider>,
+    );
+    expect(darkHtml).toContain('<div class="stage" data-dark="">');
+    expect(darkHtml).toContain('class="focus-band"');
   });
 
   test("keeps inactive open PDFs mounted with their own zoom and reading page", () => {

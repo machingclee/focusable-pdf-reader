@@ -1047,10 +1047,23 @@ button:disabled {
 }
 
 .stage {
+  --focus-band-border: var(--neutral);
+  --focus-band-border-hot: color-mix(in srgb, var(--neutral) 75%, #ffffff);
+  --focus-edge-glow: color-mix(in srgb, var(--neutral) 55%, transparent);
   position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
+}
+
+/* PDF dark mode renders paper at #1a1a1a, where the light-paper neutral
+   border (#a6a6ad) and its hover lift glare sharply against the reading strip.
+   Dim the upper and lower band rules (and their hover/resize cues) so the
+   reading hole stays framed without competing with inverted text. */
+.stage[data-dark] {
+  --focus-band-border: color-mix(in srgb, var(--neutral) 30%, transparent);
+  --focus-band-border-hot: color-mix(in srgb, var(--neutral) 44%, transparent);
+  --focus-edge-glow: color-mix(in srgb, var(--neutral) 26%, transparent);
 }
 
 /* Middle-button pan. The descendant selector outranks the cursors on the
@@ -1714,8 +1727,8 @@ canvas[data-painting] {
   height: var(--hole-height);
   pointer-events: none;
   box-shadow:
-    inset 0 2px 0 var(--neutral),
-    inset 0 -2px 0 var(--neutral);
+    inset 0 2px 0 var(--focus-band-border),
+    inset 0 -2px 0 var(--focus-band-border);
 }
 
 /* Hover thickens the edge lines and pushes the neutral brighter, so the band
@@ -1725,8 +1738,8 @@ canvas[data-painting] {
 .focus-band:hover,
 .focus-band.is-hot {
   box-shadow:
-    inset 0 3px 0 color-mix(in srgb, var(--neutral) 75%, #ffffff),
-    inset 0 -3px 0 color-mix(in srgb, var(--neutral) 75%, #ffffff);
+    inset 0 3px 0 var(--focus-band-border-hot),
+    inset 0 -3px 0 var(--focus-band-border-hot);
 }
 
 .focus-edge {
@@ -1828,7 +1841,7 @@ canvas[data-painting] {
 .focus-edge.dragging {
   background: linear-gradient(
     to bottom,
-    color-mix(in srgb, var(--neutral) 55%, transparent),
+    var(--focus-edge-glow),
     transparent 70%
   );
 }
@@ -1837,7 +1850,7 @@ canvas[data-painting] {
 .focus-edge-bottom.dragging {
   background: linear-gradient(
     to top,
-    color-mix(in srgb, var(--neutral) 55%, transparent),
+    var(--focus-edge-glow),
     transparent 70%
   );
 }
@@ -1864,8 +1877,8 @@ canvas[data-painting] {
   pointer-events: none;
   background: color-mix(in srgb, var(--neutral) 12%, transparent);
   box-shadow:
-    inset 0 2px 0 var(--neutral),
-    inset 0 -2px 0 var(--neutral);
+    inset 0 2px 0 var(--focus-band-border),
+    inset 0 -2px 0 var(--focus-band-border);
 }
 
 /* ─── Remark badges ───────────────────────────────────────────────────────

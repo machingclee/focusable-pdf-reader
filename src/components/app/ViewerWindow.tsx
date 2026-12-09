@@ -4975,6 +4975,7 @@ export function ViewerWindow() {
               )}
               <ViewerStage
                 stageRef={stageRef}
+                dark={pdfDarkMode}
                 onPointerDown={onStagePointerDown}
                 onPointerMove={onPointerMove}
                 onPointerLeave={onStagePointerLeave}

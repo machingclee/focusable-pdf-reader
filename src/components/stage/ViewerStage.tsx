@@ -36,6 +36,8 @@ import { AnnotationOverlays, type AnnotationOverlaysProps } from "../annotation/
 
 export type ViewerStageProps = {
   stageRef: RefObject<HTMLDivElement | null>;
+  /** Whether the PDF pages are rendered in dark mode, so stage overlays dim to match dark paper. */
+  dark?: boolean;
   /** The gestures the whole stage answers: strip drags, pans, double-clicks, menus. */
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void;
@@ -66,6 +68,7 @@ export type ViewerStageProps = {
 
 export function ViewerStage({
   stageRef,
+  dark = false,
   onPointerDown,
   onPointerMove,
   onPointerLeave,
@@ -84,6 +87,7 @@ export function ViewerStage({
   return (
     <div
       className="stage"
+      data-dark={dark ? "" : undefined}
       ref={stageRef}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
