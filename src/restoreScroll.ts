@@ -27,11 +27,59 @@
  * tab switch, a zoom, another open) picks it up.
  */
 
+import { annotationPointFrac } from "./annotation";
+import type { PdfScrollPlace } from "./pdfScrollPlace";
+
 /** The page area's measured size, in CSS px. */
 export type RestoreArea = { width: number; height: number };
 
 /** The page element a restore is about: its own box on screen. */
 export type RestorePageBox = { height: number };
+
+/**
+ * The concrete place a restore asks the scroller to land on.
+ *
+ * One discriminated union for all four kinds of restore — a saved note's band,
+ * a referenced annotation pin, a remembered scroll offset, or the top of a page —
+ * so the hold window and post-open rescales re-align every kind the same way.
+ */
+export type RestoreTarget =
+  | { kind: "strip"; page: number; fracY: number }
+  | { kind: "annotation"; page: number; id: number; fracY: number }
+  | { kind: "scroll"; page: number; scroll: PdfScrollPlace }
+  | { kind: "page"; page: number };
+
+/**
+ * Turn pending restore refs into the single target `usePlaceRestore` should place.
+ *
+ * A band or a pin owns the place over any remembered scroll line from an earlier
+ * session. Returns `null` when an annotation needs its page's PDF height and that
+ * height is not available yet.
+ */
+export function resolveRestoreTarget(input: {
+  page: number;
+  strip: { fracY: number } | null;
+  annotation: { id: number; y: number } | null;
+  scroll: PdfScrollPlace | null;
+  pageHeight: number;
+}): RestoreTarget | null {
+  if (input.strip) {
+    return { kind: "strip", page: input.page, fracY: input.strip.fracY };
+  }
+  if (input.annotation) {
+    if (input.pageHeight <= 0) return null;
+    return {
+      kind: "annotation",
+      page: input.page,
+      id: input.annotation.id,
+      fracY: annotationPointFrac(input.annotation, input.pageHeight),
+    };
+  }
+  if (input.scroll) {
+    return { kind: "scroll", page: input.page, scroll: input.scroll };
+  }
+  return { kind: "page", page: input.page };
+}
 
 /**
  * Is the document laid out enough for "stand on this page" to mean anything?

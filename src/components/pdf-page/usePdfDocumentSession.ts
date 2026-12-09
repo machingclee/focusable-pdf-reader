@@ -59,7 +59,7 @@ import {
 } from "../../pdf";
 import { dropRecent, filePathFromFile } from "../../prefs";
 import { isPdfFile } from "../../pdfDrop";
-import { isTauri } from "../../windowBridge";
+import { isTauri, type AnnotationSpot } from "../../windowBridge";
 import { MAX_ZOOM, MIN_ZOOM } from "../../viewerLimits";
 import { store } from "../../store/store";
 import {
@@ -145,9 +145,10 @@ export type PdfDocumentSession = {
   documentRef: RefObject<LoadedPdf | null>;
   /** The file the active document came from, as the reader recognises it. */
   openedFile: RefObject<{ name: string; path?: string } | null>;
-  /** The page and strip an open asked for, answered by `usePlaceRestore`. */
+  /** The page, strip, or annotation an open asked for, answered by `usePlaceRestore`. */
   pendingPage: RefObject<number | null>;
   pendingStrip: RefObject<{ fracY: number } | null>;
+  pendingAnnotation: RefObject<AnnotationSpot | null>;
   /** How far into `pendingPage` the window was, when this file was left here before. */
   pendingScroll: RefObject<PdfScrollPlace | null>;
   skipRestoreUntilZoom: RefObject<boolean>;
@@ -202,9 +203,11 @@ export function usePdfDocumentSession({
   const openSeq = useRef(0);
   const pendingPage = useRef<number | null>(null);
   const pendingStrip = useRef<{ fracY: number } | null>(null);
+  const pendingAnnotation = useRef<AnnotationSpot | null>(null);
   const pendingScroll = useRef<PdfScrollPlace | null>(null);
   const skipRestoreUntilZoom = useRef(false);
   const [restoreTick, setRestoreTick] = useState(0);
+  const bumpRestore = useCallback(() => setRestoreTick((tick) => tick + 1), []);
 
   const [importDocument] = pdfDocumentApi.endpoints.importDocument.useMutation();
   const onImportedRef = useRef(onImported);
@@ -328,6 +331,7 @@ export function usePdfDocumentSession({
       openedFile.current = { name: resolvedName, path: target.path };
       pendingPage.current = null;
       pendingStrip.current = null;
+      pendingAnnotation.current = null;
       pendingScroll.current = null;
       skipRestoreUntilZoom.current = false;
       panRef.current = { ...target.pan };
@@ -422,6 +426,7 @@ export function usePdfDocumentSession({
     openedFile.current = null;
     pendingPage.current = null;
     pendingStrip.current = null;
+    pendingAnnotation.current = null;
     pendingScroll.current = null;
     skipRestoreUntilZoom.current = false;
     panRef.current = NO_PAN;
@@ -484,6 +489,7 @@ export function usePdfDocumentSession({
         panRef.current = NO_PAN;
         pendingPage.current = targetPage;
         pendingStrip.current = null;
+        pendingAnnotation.current = null;
         pendingScroll.current = saved;
         skipRestoreUntilZoom.current = fitWidth;
 
@@ -689,10 +695,11 @@ export function usePdfDocumentSession({
     openedFile,
     pendingPage,
     pendingStrip,
+    pendingAnnotation,
     pendingScroll,
     skipRestoreUntilZoom,
     restoreTick,
-    bumpRestore: () => setRestoreTick((tick) => tick + 1),
+    bumpRestore,
     activateOpenPath,
     evictPath,
     syncOpenNames,

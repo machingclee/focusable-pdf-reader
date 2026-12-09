@@ -8,7 +8,7 @@
  * `restoreScroll.ts`.
  */
 import { describe, expect, test } from "bun:test";
-import { restoreLanded, restoreReady } from "../src/restoreScroll";
+import { resolveRestoreTarget, restoreLanded, restoreReady } from "../src/restoreScroll";
 
 describe("restoreReady", () => {
   test("a page area with no size is not laid out yet", () => {
@@ -62,5 +62,82 @@ describe("restoreLanded", () => {
     // The boxes were the wrong shape when the offset was measured: the request is
     // kept and the next frame tries again.
     expect(restoreLanded(1200, 900, 5000)).toBe(false);
+  });
+});
+
+describe("resolveRestoreTarget", () => {
+  test("a pending annotation overrides a remembered scroll line and computes its page fraction", () => {
+    expect(
+      resolveRestoreTarget({
+        page: 5,
+        strip: null,
+        annotation: { id: 42, y: 200 },
+        scroll: { page: 5, fracY: 0.75, fracX: 0 },
+        pageHeight: 800,
+      }),
+    ).toEqual({
+      kind: "annotation",
+      page: 5,
+      id: 42,
+      fracY: 0.25,
+    });
+  });
+
+  test("an annotation waits when its page height is not known yet", () => {
+    expect(
+      resolveRestoreTarget({
+        page: 5,
+        strip: null,
+        annotation: { id: 42, y: 200 },
+        scroll: { page: 5, fracY: 0.5, fracX: 0 },
+        pageHeight: 0,
+      }),
+    ).toBeNull();
+  });
+
+  test("a pending strip takes precedence over both annotation and remembered scroll", () => {
+    expect(
+      resolveRestoreTarget({
+        page: 3,
+        strip: { fracY: 0.4 },
+        annotation: { id: 42, y: 200 },
+        scroll: { page: 3, fracY: 0.8, fracX: 0 },
+        pageHeight: 800,
+      }),
+    ).toEqual({
+      kind: "strip",
+      page: 3,
+      fracY: 0.4,
+    });
+  });
+
+  test("falls back to a remembered scroll place, then the top of the page", () => {
+    const scroll = { page: 2, fracY: 0.35, fracX: 0.1 };
+    expect(
+      resolveRestoreTarget({
+        page: 2,
+        strip: null,
+        annotation: null,
+        scroll,
+        pageHeight: 800,
+      }),
+    ).toEqual({
+      kind: "scroll",
+      page: 2,
+      scroll,
+    });
+
+    expect(
+      resolveRestoreTarget({
+        page: 2,
+        strip: null,
+        annotation: null,
+        scroll: null,
+        pageHeight: 800,
+      }),
+    ).toEqual({
+      kind: "page",
+      page: 2,
+    });
   });
 });

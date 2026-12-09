@@ -44,9 +44,15 @@ import type { RefObject } from "react";
 import type { LoadedPdf } from "../../pdf";
 import type { RecentDoc } from "../../prefs";
 import type { StripPlacement } from "../../stripLine";
-import { restoreLanded, restoreReady, type RestoreArea } from "../../restoreScroll";
+import {
+  resolveRestoreTarget,
+  restoreLanded,
+  restoreReady,
+  type RestoreArea,
+  type RestoreTarget,
+} from "../../restoreScroll";
 import type { PdfScrollPlace } from "../../pdfScrollPlace";
-import { isTauri } from "../../windowBridge";
+import { isTauri, type AnnotationSpot } from "../../windowBridge";
 
 /** How long a jump owns the page readout before the scroll listener takes over. */
 const JUMP_OWNED_MS = 400;
@@ -75,11 +81,7 @@ const RESTORE_HOLD_MS = 1500;
 /** The place a restore put the reader at, and the document it belongs to. */
 type HeldPlace = {
   pdf: LoadedPdf;
-  page: number;
-  /** Where on the page a band stands, or null when the restore was not a band. */
-  fracY: number | null;
-  /** How far into the page the window was, when the restore was a scroll place. */
-  scroll: PdfScrollPlace | null;
+  target: RestoreTarget;
 };
 
 export type PlaceRestoreOptions = {
@@ -87,9 +89,10 @@ export type PlaceRestoreOptions = {
   scrollerRef: RefObject<HTMLDivElement | null>;
   /** The page a jump is waiting for, from this restore or from any other. */
   jumpingToPage: { current: number | null };
-  /** The page an open asked for, and the strip it asked to stand on. */
+  /** The page an open asked for, and the strip or annotation it asked to land on. */
   pendingPage: { current: number | null };
   pendingStrip: { current: { fracY: number } | null };
+  pendingAnnotation: { current: AnnotationSpot | null };
   /** A line this window already left the file on. Null asks for the top of the page. */
   pendingScroll: { current: PdfScrollPlace | null };
   /** Set when the open is still measuring (Fit): the restore waits for the zoom. */
@@ -116,6 +119,10 @@ export type PlaceRestoreOptions = {
   scrollToPlace: (node: HTMLElement, place: PdfScrollPlace) => number | null;
   /** Stand the band on a fraction of a page, and report where it went. */
   alignStripUnderBand: (node: HTMLElement, fracY: number) => StripPlacement | null;
+  /** Put an annotation's point on the reading line (1/5 of the stage), and report where it went. */
+  alignAnnotationPoint: (node: HTMLElement, fracY: number) => StripPlacement | null;
+  /** Ring the annotation pin once its scroll has landed. */
+  foundAnnotation: (id: number) => void;
   /** Name the page the reader was put on, for the counter and the rail. */
   showPage: (page: number) => void;
   /**
@@ -143,6 +150,7 @@ export function usePlaceRestore({
   jumpingToPage,
   pendingPage,
   pendingStrip,
+  pendingAnnotation,
   pendingScroll,
   skipUntilZoom,
   restoreTick,
@@ -151,6 +159,8 @@ export function usePlaceRestore({
   scrollToPage,
   scrollToPlace,
   alignStripUnderBand,
+  alignAnnotationPoint,
+  foundAnnotation,
   showPage,
   holdUntil,
   restoreOnLaunch,
@@ -191,35 +201,38 @@ export function usePlaceRestore({
   // for the place it put the reader on while the document is still resizing.
   useLayoutEffect(() => {
     /**
-     * Put the reader on `page` — and on `fracY` of it when a band stands there.
+     * Put the reader on `target` — a band, an annotation pin, a remembered scroll
+     * line, or the top of a page.
      *
      * `done` answered it, `wait` found the document not laid out enough to mean
      * anything yet, `none` means a later pass owns it (no document, or the fit zoom
      * has not landed).
      */
-    const place = (
-      page: number,
-      fracY: number | null,
-      scroll: PdfScrollPlace | null,
-    ): "done" | "wait" | "none" => {
+    const place = (target: RestoreTarget): "done" | "wait" | "none" => {
       if (!pdf || skipUntilZoom.current) return "none";
       const scroller = scrollerRef.current;
       if (!scroller) return "wait";
-      const node = scroller.querySelector<HTMLElement>(`[data-page="${page}"]`);
+      const node = scroller.querySelector<HTMLElement>(`[data-page="${target.page}"]`);
       if (!node) return "wait";
       // The box a scroll would move has to have a size first, or the offset is
       // clamped away and the request is spent on a move nobody can see.
       if (!restoreReady(area, { height: node.getBoundingClientRect().height })) return "wait";
 
-      const placement = fracY == null ? null : alignStripUnderBand(node, fracY);
-      const requested =
-        fracY != null
-          ? placement
-            ? placement.scrollTop
-            : null
-          : scroll
-            ? scrollToPlace(node, scroll)
-            : scrollToPage(node);
+      let requested: number | null;
+      switch (target.kind) {
+        case "strip":
+          requested = alignStripUnderBand(node, target.fracY)?.scrollTop ?? null;
+          break;
+        case "annotation":
+          requested = alignAnnotationPoint(node, target.fracY)?.scrollTop ?? null;
+          break;
+        case "scroll":
+          requested = scrollToPlace(node, target.scroll);
+          break;
+        case "page":
+          requested = scrollToPage(node);
+          break;
+      }
       if (requested == null) return "wait";
       // The pages changed shape under the write, or the box was not the one the
       // offset was measured against: not a place yet.
@@ -230,10 +243,10 @@ export function usePlaceRestore({
     /**
      * The page readout answers to the jump for a moment, not to the scroll it passes.
      *
-     * The page is *named* here rather than left to the scroll listener: a strip
-     * restore puts the passage on the reading line, not the page's top, and the
-     * listener holds its answer until the page's top has arrived — so the counter
-     * would go on naming the page the reader left until they scrolled.
+     * The page is *named* here rather than left to the scroll listener: a strip or
+     * annotation restore puts the passage on the reading line, not the page's top,
+     * and the listener holds its answer until the page's top has arrived — so the
+     * counter would go on naming the page the reader left until they scrolled.
      */
     const ownReadout = (page: number) => {
       jumpingToPage.current = page;
@@ -248,26 +261,33 @@ export function usePlaceRestore({
      * it was answered, or a later pass owns it.
      */
     const answerPending = (): boolean => {
-      const target = pendingPage.current;
-      if (target == null) return false;
+      const targetPage = pendingPage.current;
+      if (targetPage == null) return false;
       if (!pdf || skipUntilZoom.current) return true;
-      const fracY = pendingStrip.current?.fracY ?? null;
-      // A band owns the place. A remembered line is used only when nothing asked
-      // to stand on a strip, and a first open of a file has neither.
-      const scroll = fracY == null ? pendingScroll.current : null;
-      if (place(target, fracY, scroll) !== "done") return false;
+      const pageHeight = pdf.pages.find((candidate) => candidate.index === targetPage)?.height ?? 0;
+      const resolved = resolveRestoreTarget({
+        page: targetPage,
+        strip: pendingStrip.current,
+        annotation: pendingAnnotation.current,
+        scroll: pendingScroll.current,
+        pageHeight,
+      });
+      if (!resolved) return false;
+      if (place(resolved) !== "done") return false;
       pendingPage.current = null;
       pendingStrip.current = null;
+      pendingAnnotation.current = null;
       pendingScroll.current = null;
-      heldPlace.current = { pdf, page: target, fracY, scroll };
+      heldPlace.current = { pdf, target: resolved };
       holdUntil.current = performance.now() + RESTORE_HOLD_MS;
-      ownReadout(target);
+      ownReadout(resolved.page);
+      if (resolved.kind === "annotation") foundAnnotation(resolved.id);
       return true;
     };
 
     /**
-     * The rescale that followed the open: put the strip back on the reading line at
-     * whatever zoom has landed.
+     * The rescale that followed the open: put the strip or annotation back on the
+     * reading line at whatever zoom has landed.
      *
      * Only while the hold is live and only for the document the place belongs to —
      * a reader who opened another file in this window is somewhere else entirely.
@@ -278,7 +298,7 @@ export function usePlaceRestore({
         heldPlace.current = null;
         return;
       }
-      place(held.page, held.fracY, held.scroll);
+      place(held.target);
     };
 
     if (pendingPage.current == null) {
@@ -304,11 +324,14 @@ export function usePlaceRestore({
       window.cancelAnimationFrame(frame);
     };
   }, [
+    alignAnnotationPoint,
     alignStripUnderBand,
     area,
+    foundAnnotation,
     holdUntil,
     jumpingToPage,
     pdf,
+    pendingAnnotation,
     pendingPage,
     pendingStrip,
     pendingScroll,

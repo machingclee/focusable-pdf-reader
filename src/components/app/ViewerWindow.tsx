@@ -108,7 +108,6 @@ import { openExternalLink } from "../../markdown/links";
 import { findParagraphAt, paragraphBoxesFromTextLayer } from "../../paragraph";
 
 import { placeStripPoint, STRIP_LINE_FRACTION, type StripPlacement } from "../../stripLine";
-import { restoreReady } from "../../restoreScroll";
 import { bandPlacement, bandSnapshot } from "../../scrollBand";
 import { maxStripHeightPt, stripSelectBand } from "../../stripSelect";
 import { zoomAnchorInArea } from "../../zoomAnchor";
@@ -238,6 +237,7 @@ import {
   publishViewerDocument,
   showPassageInViewer,
   subscribe,
+  type AnnotationSpot,
   type NotesContext,
   type PassageDocument,
   type PassageOutcome,
@@ -255,7 +255,6 @@ import { annotationReferenceMarkdown } from "../../annotationReference";
 import {
   annotationFontPt,
   annotationPageBoxes,
-  annotationPointFrac,
   clampAnnotationPoint,
   type PageAnnotation,
 } from "../../annotation";
@@ -620,9 +619,11 @@ export function ViewerWindow() {
   const openDocRef = session.openedFile;
   const pendingPageRestore = session.pendingPage;
   const pendingStripRestore = session.pendingStrip;
+  const pendingAnnotationRestore = session.pendingAnnotation;
   const pendingScrollRestore = session.pendingScroll;
   const skipRestoreUntilZoom = session.skipRestoreUntilZoom;
   const restoreTick = session.restoreTick;
+  const bumpRestore = session.bumpRestore;
   const {
     openWithPicker,
     openViaLibrary,
@@ -3198,6 +3199,7 @@ export function ViewerWindow() {
       if (!scroller || !stage) return null;
       const stageRect = stage.getBoundingClientRect();
       const pageRect = node.getBoundingClientRect();
+      if (stageRect.height <= 0 || pageRect.height <= 0) return null;
       const placement = placeStripPoint({
         stageHeight: stageRect.height,
         lineFraction: STRIP_LINE_FRACTION,
@@ -3230,6 +3232,12 @@ export function ViewerWindow() {
       return placement;
     },
     [alignPagePoint, layout],
+  );
+
+  /** Put an annotation pin's point directly on the 1/5 reading line, without parking a band. */
+  const alignAnnotationPoint = useCallback(
+    (node: HTMLElement, fracY: number): StripPlacement | null => alignPagePoint(node, fracY, 0),
+    [alignPagePoint],
   );
 
   /**
@@ -3279,6 +3287,7 @@ export function ViewerWindow() {
     jumpingToPage,
     pendingPage: pendingPageRestore,
     pendingStrip: pendingStripRestore,
+    pendingAnnotation: pendingAnnotationRestore,
     pendingScroll: pendingScrollRestore,
     skipUntilZoom: skipRestoreUntilZoom,
     restoreTick,
@@ -3287,6 +3296,8 @@ export function ViewerWindow() {
     scrollToPage: scrollPageTop,
     scrollToPlace,
     alignStripUnderBand,
+    alignAnnotationPoint,
+    foundAnnotation: setFoundAnnotationId,
     // The spread's first page, so Two Pages names the page the counter and the
     // rail agree on — the same answer a jump gives (`goToPage`).
     showPage: (page) => setCurrentPage(spreadStart(page, pageLayoutRef.current)),
@@ -3787,11 +3798,55 @@ export function ViewerWindow() {
       // The band has no screen position until the page is measured, which is what
       // the restore below does; until then it would draw in the old place.
       parkedCenterYRef.current = null;
+      pendingAnnotationRestore.current = null;
+      pendingScrollRestore.current = null;
       pendingStripRestore.current = { fracY };
       pendingPageRestore.current = strip.page_number;
-      session.bumpRestore();
+      bumpRestore();
     },
-    [layout, maxStripHeightForPage, rememberPlace, setStripHeight],
+    [
+      bumpRestore,
+      layout,
+      maxStripHeightForPage,
+      pendingAnnotationRestore,
+      pendingPageRestore,
+      pendingScrollRestore,
+      pendingStripRestore,
+      rememberPlace,
+      setStripHeight,
+    ],
+  );
+
+  /**
+   * Put a referenced annotation pin on the 1/5 reading line and ring it once,
+   * through the same `usePlaceRestore` pipeline that saved strips use.
+   *
+   * Routing pins through `usePlaceRestore` instead of a one-shot effect prevents
+   * a fresh reference window's fit-to-width zoom and initial page restore from
+   * racing or clobbering the pin scroll, and keeps the pin aligned across any
+   * post-open scrollbar/layout rescale.
+   */
+  const spotSavedAnnotation = useCallback(
+    (annotation: AnnotationSpot) => {
+      rememberPlace();
+      pendingStripRestore.current = null;
+      pendingScrollRestore.current = null;
+      pendingAnnotationRestore.current = {
+        id: annotation.id,
+        page_number: annotation.page_number,
+        y: annotation.y,
+      };
+      pendingPageRestore.current = annotation.page_number;
+      bumpRestore();
+    },
+    [
+      bumpRestore,
+      pendingAnnotationRestore,
+      pendingPageRestore,
+      pendingScrollRestore,
+      pendingStripRestore,
+      rememberPlace,
+    ],
   );
 
   /**
@@ -3805,14 +3860,9 @@ export function ViewerWindow() {
     openDocument: openViaLibrary,
     note: referenceStrip,
     annotation: referenceAnnotation,
-    pdf,
-    scrollerRef,
-    area: stage.size,
     parkStrip: parkSavedStrip,
     revealStrip: setRevealStripId,
-    alignPagePoint,
-    showPage: setCurrentPage,
-    foundAnnotation: setFoundAnnotationId,
+    spotAnnotation: spotSavedAnnotation,
   });
 
   /* ── A reference that lands in *this* window ──────────────────────────────
@@ -3881,16 +3931,6 @@ export function ViewerWindow() {
   );
 
   /**
-   * A pin a reference asked for, waiting until the page it stands on is on screen.
-   *
-   * State rather than a one-shot: a window that has just opened a document has no
-   * pages yet when the request arrives, and the request must survive until they
-   * exist. `filePath` travels with it so a document change in between drops it
-   * instead of placing the pin on the same page number of another PDF.
-   */
-  const [pendingAnnotationSpot, setPendingAnnotationSpot] = useState<ShowAnnotationRequest | null>(null);
-
-  /**
    * Show a pin here: the page scrolled so the pin's point sits on the reading
    * line — a fifth of the way down the page area — and the pin ringed once it can
    * be.
@@ -3912,9 +3952,9 @@ export function ViewerWindow() {
     (request: ShowAnnotationRequest) => {
       switchView("pdf");
       clearReadingBand();
-      setPendingAnnotationSpot(request);
+      spotSavedAnnotation(request.annotation);
     },
-    [clearReadingBand, switchView],
+    [clearReadingBand, spotSavedAnnotation, switchView],
   );
 
   /**
@@ -3985,13 +4025,9 @@ export function ViewerWindow() {
         return;
       }
       // No second window: the only viewer there is opens the passage's document.
-      if (target.kind === "annotation") {
-        setSavedToast("That annotation is in another PDF.");
-        return;
-      }
       const was = view;
       switchView("pdf");
-      if (await openViaLibrary(document.filePath)) showNoteHere(target.strip);
+      if (await openViaLibrary(document.filePath)) showHere();
       else switchView(was);
     },
     [
@@ -4005,28 +4041,6 @@ export function ViewerWindow() {
       view,
     ],
   );
-
-  useEffect(() => {
-    if (!pendingAnnotationSpot) return;
-    if (pendingAnnotationSpot.filePath !== openPath) {
-      setPendingAnnotationSpot(null);
-      return;
-    }
-    const { annotation } = pendingAnnotationSpot;
-    const page = annotation.page_number;
-    const height = pdf?.pages.find((candidate) => candidate.index === page)?.height ?? 0;
-    if (height <= 0) return;
-    const node = scrollerRef.current?.querySelector<HTMLElement>(`[data-page="${page}"]`);
-    if (!node) return;
-    // The page area has to be laid out before a scroll is a place in it: a request
-    // that arrives a frame early keeps its place and waits for the measurement
-    // (the same gate the strip restore uses — `restoreScroll.ts`).
-    if (!restoreReady(stage.size, { height: node.getBoundingClientRect().height })) return;
-    setPendingAnnotationSpot(null);
-    alignPagePoint(node, annotationPointFrac(annotation, height), 0);
-    setCurrentPage(page);
-    setFoundAnnotationId(annotation.id);
-  }, [alignPagePoint, openPath, pdf, pendingAnnotationSpot, setCurrentPage, stage.size]);
 
   /* The other window's click: "you have this document, stand on this strip." */
   useEffect(() => {
