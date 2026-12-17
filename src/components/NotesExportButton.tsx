@@ -20,8 +20,9 @@
  * spinner does.
  */
 import { useCallback, useState } from "react";
-import { FileDown } from "lucide-react";
+import { FileDown, FileText } from "lucide-react";
 import type { Annotation, Note, NoteFolderWithNotes } from "../types/dto";
+import type { NotesExportFormat } from "../notesExport";
 
 export type NotesExportButtonProps = {
   /** The document's name, as it will appear in the file's title. */
@@ -44,7 +45,9 @@ export type NotesExportButtonProps = {
   onStatus?: (message: string) => void;
 };
 
-type ExportState = { status: "idle" } | { status: "working"; done: number; total: number };
+type ExportState =
+  | { status: "idle" }
+  | { status: "working"; format: NotesExportFormat; done: number; total: number };
 
 /** Tauri rejects with strings; a plain error with anything else. */
 function failureMessage(cause: unknown): string {
@@ -67,37 +70,61 @@ export function NotesExportButton({
   const strips = folders.reduce((total, folder) => total + exportable(folder.notes), 0) + exportable(unfiled);
   const working = state.status === "working";
 
-  const exportNotes = useCallback(async () => {
-    if (working) return;
-    setState({ status: "working", done: 0, total: strips });
-    try {
-      const { exportDocumentNotes } = await import("../notesExport");
-      const result = await exportDocumentNotes(
-        { documentName, filePath, folders, unfiled, annotations },
-        {
-          onProgress: ({ done, total }) => setState({ status: "working", done, total }),
-        },
-      );
-      onStatus?.(
-        `Exported ${result.strips} strip${result.strips === 1 ? "" : "s"} and opened them in your browser.`,
-      );
-    } catch (cause) {
-      onStatus?.(`Could not export the notes: ${failureMessage(cause)}`);
-    } finally {
-      setState({ status: "idle" });
+  const exportNotes = useCallback(
+    async (format: NotesExportFormat) => {
+      if (working) return;
+      setState({ status: "working", format, done: 0, total: strips });
+      try {
+        const { exportDocumentNotes } = await import("../notesExport");
+        const result = await exportDocumentNotes(
+          { documentName, filePath, folders, unfiled, annotations },
+          {
+            format,
+            onProgress: ({ done, total }) => setState({ status: "working", format, done, total }),
+          },
+        );
+        const target = format === "pdf" ? "as PDF" : "in your browser";
+        onStatus?.(
+          `Exported ${result.strips} strip${result.strips === 1 ? "" : "s"} and opened them ${target}.`,
+        );
+      } catch (cause) {
+        onStatus?.(`Could not export the notes: ${failureMessage(cause)}`);
+      } finally {
+        setState({ status: "idle" });
+      }
+    },
+    [annotations, documentName, filePath, folders, strips, unfiled, onStatus, working],
+  );
+
+  const labelFor = (format: NotesExportFormat, idleLabel: string) => {
+    if (state.status === "working" && state.format === format) {
+      return `Exporting ${state.done}/${state.total}…`;
     }
-  }, [annotations, documentName, filePath, folders, strips, unfiled, onStatus, working]);
+    return idleLabel;
+  };
 
   return (
-    <button
-      type="button"
-      className="notes-tool-button"
-      onClick={() => void exportNotes()}
-      disabled={working || strips === 0}
-      title="Open everything in this list — folders, strips, pictures and notes — as one HTML page in your browser, with the folders folded ready to open"
-    >
-      <FileDown size={12} aria-hidden />
-      {working ? `Exporting ${state.done}/${state.total}…` : "Export HTML"}
-    </button>
+    <>
+      <button
+        type="button"
+        className="notes-tool-button"
+        onClick={() => void exportNotes("pdf")}
+        disabled={working || strips === 0}
+        title="Export everything in this list — folders, strips, pictures and notes — as a PDF"
+      >
+        <FileText size={12} aria-hidden />
+        {labelFor("pdf", "PDF")}
+      </button>
+      <button
+        type="button"
+        className="notes-tool-button"
+        onClick={() => void exportNotes("html")}
+        disabled={working || strips === 0}
+        title="Open everything in this list — folders, strips, pictures and notes — as one HTML page in your browser, with the folders folded ready to open"
+      >
+        <FileDown size={12} aria-hidden />
+        {labelFor("html", "HTML")}
+      </button>
+    </>
   );
 }

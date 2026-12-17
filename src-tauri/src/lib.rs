@@ -16,6 +16,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
 mod dock_menu;
 mod open_files;
+mod pdf_export;
 mod win32;
 mod window_dock;
 use tauri_plugin_opener::OpenerExt;
@@ -429,6 +430,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             open_in_vscode,
             write_and_open_html,
+            pdf_export::write_and_open_pdf,
             get_backend_info,
             get_images_dir,
             save_pasted_image,

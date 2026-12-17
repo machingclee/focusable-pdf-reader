@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-write-and-open-pdf"
+description = "Enables the write_and_open_pdf command that renders the notes export to a temporary PDF file and opens it in the default PDF viewer."
+commands.allow = ["write_and_open_pdf"]

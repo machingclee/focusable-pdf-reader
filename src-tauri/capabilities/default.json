@@ -29,6 +29,7 @@
     "allow-note-images",
     "allow-clipboard-image",
     "allow-write-and-open-html",
+    "allow-write-and-open-pdf",
     "allow-take-opened-files",
     "allow-window-dock",
     "opener:default",

@@ -155,15 +155,22 @@ function stripsToPaint(notes: Note[]): Note[] {
   return paint;
 }
 
+export type NotesExportFormat = "html" | "pdf";
+
 /**
- * Export one document's notes and open them in the browser.
+ * Export one document's notes and open them in the browser (HTML) or default
+ * PDF viewer (PDF).
  *
  * Throws when the file could not be written or opened — the one failure the
  * reader has to hear about, because nothing else in the request happened.
  */
 export async function exportDocumentNotes(
   request: NotesExportRequest,
-  options: { onProgress?: (progress: ExportProgress) => void; now?: () => number } = {},
+  options: {
+    format?: NotesExportFormat;
+    onProgress?: (progress: ExportProgress) => void;
+    now?: () => number;
+  } = {},
 ): Promise<NotesExportResult> {
   // A folded card is not a strip of the file, and it is not counted as one. A
   // note that an open note points at is still drawn there, so its picture is
@@ -171,6 +178,7 @@ export async function exportDocumentNotes(
   const all = [...request.folders.flatMap((folder) => folder.notes), ...request.unfiled];
   const listed = all.filter((strip) => strip.expanded !== false);
   const pictures = await renderPictures(request.filePath, stripsToPaint(all), options.onProgress);
+  const format = options.format ?? "html";
   // Pasted pictures are `images/<file>` in the remark. The browser that opens
   // this file cannot see that folder, so they are inlined before it is written.
   const html = await inlineNoteImages(
@@ -182,9 +190,13 @@ export async function exportDocumentNotes(
       generatedAt: (options.now ?? Date.now)(),
       thumbnails: pictures,
       annotations: request.annotations,
+      forPrint: format === "pdf",
     }),
   );
 
-  const path = await invoke<string>("write_and_open_html", { html });
+  const path =
+    format === "pdf"
+      ? await invoke<string>("write_and_open_pdf", { html, title: request.documentName })
+      : await invoke<string>("write_and_open_html", { html });
   return { path, strips: listed.length, pictures: pictures.size };
 }

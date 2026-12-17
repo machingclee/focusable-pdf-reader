@@ -80,6 +80,11 @@ export type NotesHtmlInput = {
    * folded, filtered out of the list, or never saved as a strip at all.
    */
   annotations?: readonly Annotation[];
+  /**
+   * When true, folders start open and strip pictures load eagerly with synchronous
+   * decoding so headless print-to-PDF captures every image without lazy-load blanks.
+   */
+  forPrint?: boolean;
 };
 
 /** One pin as a reference can draw it: what it says, and the page it stands on. */
@@ -159,6 +164,7 @@ export type NoteRenderContext = {
   annotations?: ReadonlyMap<number, AnnotationWriting>;
   /** Notes already being drawn on the way here, so a note that points at itself stops. */
   chain?: readonly number[];
+  forPrint?: boolean;
 };
 
 /**
@@ -247,7 +253,12 @@ function nestedNoteHtml(id: number, context: NoteRenderContext): string {
 
   return (
     `<article class="nested-note">` +
-    stripFigure(note, context.thumbnails, `Page ${note.page_number}, the note this one points at`) +
+    stripFigure(
+      note,
+      context.thumbnails,
+      `Page ${note.page_number}, the note this one points at`,
+      context.forPrint,
+    ) +
     body +
     `<p class="nested-meta">Page ${note.page_number}</p>` +
     `</article>`
@@ -455,6 +466,7 @@ function stripFigure(
   strip: Note,
   thumbnails: ReadonlyMap<number, string> | undefined,
   alt: string,
+  forPrint = false,
 ): string {
   const picture = thumbnails?.get(strip.id);
   if (!picture) return "";
@@ -462,9 +474,10 @@ function stripFigure(
     strip.page_width > 0 && strip.height > 0
       ? ` width="${Math.max(1, Math.round(strip.page_width))}" height="${Math.max(1, Math.round(strip.height))}"`
       : "";
+  const loadingAttr = forPrint ? ` decoding="sync"` : ` loading="lazy"`;
   return (
     `<figure class="strip-picture">` +
-    `<img src="${escapeHtml(picture)}" alt="${escapeHtml(alt)}"${knownBox} loading="lazy" />` +
+    `<img src="${escapeHtml(picture)}" alt="${escapeHtml(alt)}"${knownBox}${loadingAttr} />` +
     stripWritings(strip) +
     `</figure>`
   );
@@ -555,6 +568,7 @@ type ExportIndex = {
   notes: ReadonlyMap<number, Note>;
   thumbnails?: ReadonlyMap<number, string>;
   annotations: ReadonlyMap<number, AnnotationWriting>;
+  forPrint?: boolean;
 };
 
 /**
@@ -567,7 +581,12 @@ type ExportIndex = {
  */
 function stripCard(strip: Note, index: ExportIndex): string {
   const note = strip.remark.trim();
-  const figure = stripFigure(strip, index.thumbnails, `Page ${strip.page_number} of the PDF, the saved strip`);
+  const figure = stripFigure(
+    strip,
+    index.thumbnails,
+    `Page ${strip.page_number} of the PDF, the saved strip`,
+    index.forPrint,
+  );
 
   const body = note
     ? `<div class="note markdown-body">${renderNoteMarkdown(strip.remark, {
@@ -628,6 +647,11 @@ export type NoteCardInput = {
   notes?: readonly Note[];
   /** The document's pins, so an `[annotation:<id>]` is drawn as the pin it names. */
   annotations?: readonly Annotation[];
+  /**
+   * When true, folders start open and strip pictures load eagerly with synchronous
+   * decoding so headless print-to-PDF captures every image without lazy-load blanks.
+   */
+  forPrint?: boolean;
 };
 
 export type NoteCard = {
@@ -707,8 +731,9 @@ export function buildNoteCard(input: NoteCardInput): NoteCard {
  */
 function folderSection(group: Group, index: ExportIndex): string {
   const cards = group.strips.map((strip) => stripCard(strip, index)).join("\n");
+  const openAttr = index.forPrint ? " open" : "";
   return (
-    `<details class="group" id="${group.id}">` +
+    `<details class="group" id="${group.id}"${openAttr}>` +
     `<summary class="group-head">` +
     `<span class="group-toggle">${CHEVRON_ICON}</span>` +
     `<span class="group-icon">${FOLDER_ICON}</span>` +
@@ -772,7 +797,7 @@ function contentsList(groups: Group[]): string {
  * things visible anyway.
  */
 export function buildNotesHtml(input: NotesHtmlInput): string {
-  const { documentName, filePath, folders, unfiled, generatedAt, thumbnails, annotations } = input;
+  const { documentName, filePath, folders, unfiled, generatedAt, thumbnails, annotations, forPrint } = input;
   const groups = buildGroups(folders, unfiled);
   const notes = new Map<number, Note>();
   for (const folder of folders) for (const note of folder.notes) notes.set(note.id, note);
@@ -787,6 +812,7 @@ export function buildNotesHtml(input: NotesHtmlInput): string {
     // Every strip's pins are read, folded ones included: a `[annotation:<id>]` in an
     // open note may name a pin on a page whose own card the file is not listing.
     annotations: annotationsForExport(annotations, [...notes.values()]),
+    forPrint,
   };
   const sections = groups.map((group) => folderSection(group, index)).join("\n");
 
@@ -1567,6 +1593,7 @@ const EXPORT_CSS = `${notePalette(":root")}    * { box-sizing: border-box; }
        the details-content pseudo-element, older ones in a shadow slot, and neither
        is reachable from one declaration, so both are named. */
     @media print {
+      * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
       .toc, .code-copy, .folders-toggle, .group-toggle { display: none !important; }
       .group:not([open]) > .group-body { display: block !important; }
       details.group::details-content { content-visibility: visible !important; }
